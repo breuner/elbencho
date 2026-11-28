@@ -20,9 +20,7 @@ elbencho was inspired by traditional storage benchmark tools like [fio](https://
   - [Results & Charts](#results--charts)
   - [Questions & Comments](#questions--comments)
 - [Optional Build Features](#optional-build-features)
-  - [Nvidia CUDA Support](#nvidia-cuda-support)
-  - [Nvidia GPUDirect Storage \(GDS\) Support](#nvidia-gpudirect-storage-gds-support)
-  - [AMD HIP & hipFile Support](#amd-hip--hipfile-support)
+  - [GPU Support](#gpu-support)
   - [S3 Object Storage Support](#s3-object-storage-support)
   - [macOS Support](#macos-support)
   - [Windows Support](#windows-support)
@@ -140,17 +138,9 @@ In case of questions, comments, if something is missing to make elbencho more us
 
 `elbencho --version` shows which optional features are included in an executable.
 
-#### Nvidia CUDA Support
+#### GPU Support
 
-CUDA support for GPU data transfers will automatically be enabled when CUDA development files (`cuda_runtime.h` and `libcudart.so`) are installed on the build system. Alternatively, elbencho CUDA support can be manually enabled or disabled. See `make help` for details.
-
-#### Nvidia GPUDirect Storage (GDS) Support
-
-GPUDirect Storage (GDS) support through the cuFile API will automatically be enabled when GDS development files (`cufile.h` and `libcufile.so`) are installed on the build system. Alternatively, elbencho GDS support can be manually enabled or disabled. See `make help` for details.
-
-#### AMD HIP & hipFile Support
-
-HIP support for AMD GPU data transfers will automatically be enabled when ROCm development files (`hip/hip_runtime_api.h`, `libamdhip64.so` and `libhiprand.so` under `/opt/rocm*`) are installed on the build system and CUDA is not found. GPU-direct storage access through the hipFile API gets enabled when its development files (`hipfile.h` and `libhipfile.so`) are found as well. An executable supports either Nvidia or AMD GPUs, so on a system with both toolkits `make HIP_SUPPORT=1` selects AMD. The GPU options (`--gpuids`, `--gpudirect`, ...) are the same for both vendors; the `--gds`/`--cufile`/`--cuhostbufreg` options of older versions remain available as aliases in CUDA builds. See `make help` for details.
+Elbencho supports direct Nvidia & AMD GPU memory access (aka "GDS" or "direct-to-GPU I/O"). GPU support automatically gets enabled during the build process on systems which have the development files for either CUDA (`cuFile`) or HIP (`hipFile`) installed. Alternatively, it can also be forced through Makefile options (`CUFILE_SUPPORT=1` xor `HIPFILE_SUPPORT=1`). See options `--gpuids` and `--gpudirect` in `elbencho --help-all`.
 
 #### S3 Object Storage Support
 

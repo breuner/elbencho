@@ -504,35 +504,23 @@ else
 endif
 
 ifeq ($(CUFILE_SUPPORT),1)
-	$(info [OPT] CUFILE (GDS) support enabled$(if $(BUILD_VERBOSE), (CUFILE_INCLUDE_PATH: $(CUFILE_INCLUDE_PATH))))
-else
-	$(info [OPT] CUFILE (GDS) support disabled)
+	$(info [OPT] NVIDIA CUFILE (GDS) support enabled$(if $(BUILD_VERBOSE), (CUFILE_INCLUDE_PATH: $(CUFILE_INCLUDE_PATH))))
 endif
 
 ifeq ($(CUDA_SUPPORT),1)
-	$(info [OPT] CUDA support enabled$(if $(BUILD_VERBOSE), (CUDA_INCLUDE_PATH: $(CUDA_INCLUDE_PATH))))
-else
-	$(info [OPT] CUDA support disabled)
+	$(info [OPT] NVIDIA CUDA support enabled$(if $(BUILD_VERBOSE), (CUDA_INCLUDE_PATH: $(CUDA_INCLUDE_PATH))))
 endif
 
 ifeq ($(HIPFILE_SUPPORT),1)
-	$(info [OPT] HIPFILE support enabled$(if $(BUILD_VERBOSE), (HIPFILE_INCLUDE_PATH: $(HIPFILE_INCLUDE_PATH))))
-else
-	$(info [OPT] HIPFILE support disabled)
+	$(info [OPT] AMD HIPFILE support enabled$(if $(BUILD_VERBOSE), (HIPFILE_INCLUDE_PATH: $(HIPFILE_INCLUDE_PATH))))
 endif
 
 ifeq ($(HIP_SUPPORT),1)
-	$(info [OPT] HIP support enabled$(if $(BUILD_VERBOSE), (HIP_INCLUDE_PATH: $(HIP_INCLUDE_PATH))))
-else
-	$(info [OPT] HIP support disabled)
+	$(info [OPT] AMD HIP support enabled$(if $(BUILD_VERBOSE), (HIP_INCLUDE_PATH: $(HIP_INCLUDE_PATH))))
 endif
 
 ifeq ($(S3_SUPPORT),1)
-  ifeq ($(S3_AWSCRT),1)
-	$(info [OPT] S3 support enabled (AWS CRT))
-  else
-	$(info [OPT] S3 support enabled)
-  endif
+	$(info [OPT] S3 support enabled$(if $(filter 1,$(S3_AWSCRT)), (AWS CRT)))
 else
 	$(info [OPT] S3 support disabled. (Enable via S3_SUPPORT=1))
 endif
