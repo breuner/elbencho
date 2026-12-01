@@ -31,6 +31,18 @@
     typedef CUfileError_t  GpuFileError_t;
     typedef CUfileDescr_t  GpuFileDescr_t;
     typedef CUfileHandle_t GpuFileHandle_t;
+    // batch API (GpuFileBatchEngine)
+    #define GPUFILE_BATCH_MODE          CUFILE_BATCH
+    #define GPUFILE_BATCH_OP_READ       CUFILE_READ
+    #define GPUFILE_BATCH_OP_WRITE      CUFILE_WRITE
+    #define GPUFILE_STATUS_COMPLETE     CUFILE_COMPLETE
+    #define GPUFILE_STATUS_FAILED       CUFILE_FAILED
+    #define GPUFILE_STATUS_CANCELED     CUFILE_CANCELED
+    #define GPUFILE_STATUS_TIMEOUT      CUFILE_TIMEOUT
+    #define GPUFILE_STATUS_INVALID      CUFILE_INVALID
+    typedef CUfileBatchHandle_t GpuFileBatchHandle_t;
+    typedef CUfileIOParams_t    GpuFileIOParams_t;
+    typedef CUfileIOEvents_t    GpuFileIOEvents_t;
 #elif defined(HIPFILE_SUPPORT)
     #include <hipfile.h>
     #define GPUFILE_API_NAME        "hipFile"
@@ -41,12 +53,28 @@
     typedef hipFileError_t  GpuFileError_t;
     typedef hipFileDescr_t  GpuFileDescr_t;
     typedef hipFileHandle_t GpuFileHandle_t;
+    // batch API (GpuFileBatchEngine)
+    #define GPUFILE_BATCH_MODE          hipFileBatch
+    #define GPUFILE_BATCH_OP_READ       hipFileBatchRead
+    #define GPUFILE_BATCH_OP_WRITE      hipFileBatchWrite
+    #define GPUFILE_STATUS_COMPLETE     hipFileComplete
+    #define GPUFILE_STATUS_FAILED       hipFileFailed
+    #define GPUFILE_STATUS_CANCELED     hipFileCanceled
+    #define GPUFILE_STATUS_TIMEOUT      hipFileTimeout
+    #define GPUFILE_STATUS_INVALID      hipFileInvalid
+    typedef hipFileBatchHandle_t GpuFileBatchHandle_t;
+    typedef hipFileIOParams_t    GpuFileIOParams_t;
+    typedef hipFileIOEvents_t    GpuFileIOEvents_t;
 #else
     #define GPUFILE_API_NAME        "cuFile/hipFile"
 #endif
 
 #define GPUFILE_NOT_BUILT_MSG   "GPU-direct file API requested, but this executable was built " \
                                 "without cuFile/hipFile support."
+
+#define GPUFILE_OP_BASE_ERR     5000 // API error codes are above this, smaller ones are errnos
+#define GPUFILE_BATCH_MAX_DEPTH 128 // max entries of a batch handle (hipFile; cuFile's default)
+#define GPUFILE_BATCH_ALIGN     4096 // required alignment of sizes and offsets for batch I/O
 
 
 /**

@@ -36,7 +36,7 @@ elbencho was inspired by traditional storage benchmark tools like [fio](https://
 * Unified latency, throughput, IOPS benchmark for file, object & block storage
 * Supports local and shared storage through distributed service mode
 * For modern NVMe storage or classic spinning disk storage
-* GPU storage access performance testing through Nvidia CUDA / GPUDirect Storage (GDS) or AMD HIP / hipFile
+* GPU storage access performance testing through NVIDIA CUDA & AMD HIP
 * Live statistics show how the system behaves under load
 * Results by first and by last finished thread
 * CSV file output to easily create graphs in spreadsheet apps or via elbencho-chart tool
@@ -58,13 +58,13 @@ Building elbencho requires a C++17 compatible compiler, such as gcc version 7.x 
 ### Dependencies for Debian/Ubuntu
 
 ```bash
-sudo apt -y install build-essential cmake debhelper devscripts fakeroot git libaio-dev libboost-filesystem-dev libboost-json-dev libboost-program-options-dev libboost-thread-dev libcurl4-openssl-dev libnuma-dev lintian libssl-dev uuid-dev zlib1g-dev
+sudo apt -y install build-essential cmake debhelper devscripts fakeroot git libaio-dev libboost-filesystem-dev libboost-json-dev libboost-program-options-dev libboost-thread-dev libcurl4-openssl-dev libnuma-dev lintian libssl-dev liburing-dev uuid-dev zlib1g-dev
 ```
 
 ### Dependencies for RHEL/CentOS/Rocky
 
 ```bash
-sudo yum -y install boost-devel cmake gcc-c++ git libaio-devel libarchive libcurl-devel libuuid-devel make numactl-devel openssl-devel rpm-build zlib zlib-devel
+sudo yum -y install boost-devel cmake gcc-c++ git libaio-devel libarchive libcurl-devel libuuid-devel liburing-devel make numactl-devel openssl-devel rpm-build zlib zlib-devel
 ```
 
 #### On RHEL / CentOS 7.x: Prepare Environment with newer gcc Version
@@ -140,7 +140,7 @@ In case of questions, comments, if something is missing to make elbencho more us
 
 #### GPU Support
 
-Elbencho supports direct Nvidia & AMD GPU memory access (aka "GDS" or "direct-to-GPU I/O"). GPU support automatically gets enabled during the build process on systems which have the development files for either CUDA (`cuFile`) or HIP (`hipFile`) installed. Alternatively, it can also be forced through Makefile options (`CUFILE_SUPPORT=1` xor `HIPFILE_SUPPORT=1`). See options `--gpuids` and `--gpudirect` in `elbencho --help-all`.
+Elbencho supports direct NVIDIA & AMD GPU memory access (aka "GDS" or "direct-to-GPU I/O"). GPU support automatically gets enabled during the build process on systems which have the development files for either CUDA (`cuFile`) or HIP (`hipFile`) installed. Alternatively, it can also be forced through Makefile options (`CUFILE_SUPPORT=1` xor `HIPFILE_SUPPORT=1`). See options `--gpuids` and `--gpudirect` in `elbencho --help-all`.
 
 #### S3 Object Storage Support
 

@@ -83,7 +83,7 @@ chmod +x "$ALPINE_SCRIPT_PATH"
 # note: "-i $(pwd)" bind-mounts the current dir into the chroot under the same path
 sudo "$ALPINE_SCRIPT_PATH" -b "$CHROOT_VERSION" -a "$BUILD_ARCH" \
   -d "$(realpath "$CHROOT_PATH")" -i $(pwd) -p \
-  "bash boost-dev build-base gcc g++ git libaio-dev make numactl-dev \
+  "bash boost-dev build-base gcc g++ git libaio-dev liburing-dev make numactl-dev \
         cmake curl-dev curl-static openssl-libs-static \
         boost-static zlib-static libretls-static nghttp2-static nghttp3-static \
         brotli-static sudo tar libidn2-static libunistring-static \

@@ -102,6 +102,7 @@ namespace bpt = boost::property_tree;
 #define ARG_INTEGRITYCHECK_LONG          "verify"
 #define ARG_INTERRUPT_LONG               "interrupt"
 #define ARG_IODEPTH_LONG                 "iodepth"
+#define ARG_IOURING_LONG                 "iouring"
 #define ARG_ITERATIONS_LONG              "iterations"
 #define ARG_ITERATIONS_SHORT             "i"
 #define ARG_JOURNALBLOCK_LONG            "journalblock"
@@ -480,6 +481,7 @@ class ProgArgs
         bool useExtendedLiveJSON; // false for total/aggregate results only, true for per-worker
         bool useGpuFileBufReg; // register GPU buffers for DMA when using the GPU-direct file API
         bool useHDFS; // use Hadoop HDFS
+        bool useIoUring; // io_uring instead of libaio for async I/O (ioDepth > 1)
         bool useMmap; // use memory mapped IO
         bool useNoFDSharing; // when true, each worker does its own file open in file/bdev mode
         bool useOpsLogLocking; // use file locking to sync opsLogPath writes
@@ -714,6 +716,7 @@ class ProgArgs
         bool getUseExtendedLiveCSV() const { return useExtendedLiveCSV; }
         bool getUseExtendedLiveJSON() const { return useExtendedLiveJSON; }
         bool getUseGpuFileBufReg() const { return useGpuFileBufReg; }
+        bool getUseIoUring() const { return useIoUring; }
         bool getUseMmap() const { return useMmap; }
         bool getUseNoFDSharing() const { return useNoFDSharing; }
         bool getUseOpsLogLocking() const { return useOpsLogLocking; }

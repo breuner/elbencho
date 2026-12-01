@@ -52,6 +52,7 @@ IBVERBS_SUPPORT    ?=
 RDMACM_SUPPORT     ?=
 LIBAIO_SUPPORT     ?= 1
 LIBFABRIC_SUPPORT  ?= 0
+LIBURING_SUPPORT   ?=
 LIBNUMA_SUPPORT    ?= 1
 MPI_SUPPORT        ?= 0
 SYNCFS_SUPPORT     ?= 1
@@ -191,6 +192,7 @@ ifeq ($(CYGWIN_SUPPORT), 1)
   HIPFILE_SUPPORT    := 0
   LIBAIO_SUPPORT     := 0
   LIBNUMA_SUPPORT    := 0
+  LIBURING_SUPPORT   := 0
   SYNCFS_SUPPORT     := 0
   SYSCALLH_SUPPORT   := 0
   THREADNAME_SUPPORT := 0
@@ -216,6 +218,7 @@ ifeq ($(shell uname -s),Darwin)
   RDMACM_SUPPORT     := 0
   LIBAIO_SUPPORT     := 0
   LIBNUMA_SUPPORT    := 0
+  LIBURING_SUPPORT   := 0
   SYNCFS_SUPPORT     := 0
   THREADNAME_SUPPORT := 0
 
@@ -379,7 +382,7 @@ FEATURES_STR     := ALTHTTPSVC_SUPPORT=$(ALTHTTPSVC_SUPPORT) BACKTRACE_SUPPORT=$
 	HIP_SUPPORT=$(HIP_SUPPORT) HIPFILE_SUPPORT=$(HIPFILE_SUPPORT) \
 	IBVERBS_SUPPORT=$(IBVERBS_SUPPORT) LIBAIO_SUPPORT=$(LIBAIO_SUPPORT) \
 	LIBFABRIC_SUPPORT=$(LIBFABRIC_SUPPORT) LIBNUMA_SUPPORT=$(LIBNUMA_SUPPORT) \
-	MPI_SUPPORT=$(MPI_SUPPORT) \
+	LIBURING_SUPPORT=$(LIBURING_SUPPORT) MPI_SUPPORT=$(MPI_SUPPORT) \
 	PLUGINS_ENABLED=$(PLUGINS_ENABLED) \
 	RDMACM_SUPPORT=$(RDMACM_SUPPORT) S3_AWSCRT=$(S3_AWSCRT) S3_SUPPORT=$(S3_SUPPORT) \
 	SPDK_SUPPORT=$(SPDK_SUPPORT) SYNCFS_SUPPORT=$(SYNCFS_SUPPORT) \
@@ -517,6 +520,10 @@ endif
 
 ifeq ($(HIP_SUPPORT),1)
 	$(info [OPT] AMD HIP support enabled$(if $(BUILD_VERBOSE), (HIP_INCLUDE_PATH: $(HIP_INCLUDE_PATH))))
+endif
+
+ifeq ($(LIBURING_SUPPORT),1)
+	$(info [OPT] io_uring (liburing) support enabled)
 endif
 
 ifeq ($(S3_SUPPORT),1)
@@ -742,6 +749,10 @@ help:
 	@echo '                             found.'
 	@echo '   LIBFABRIC_SUPPORT=0|1   - Build the netbench libfabric engine (see'
 	@echo '                             BUILD_LIBFABRIC). (Default: 0)'
+	@echo '   LIBURING_SUPPORT=0|1    - Build the io_uring engine for "--iouring" (asynchronous'
+	@echo '                             I/O via liburing as alternative to libaio). By default,'
+	@echo '                             it gets enabled when liburing development files are'
+	@echo '                             found.'
 	@echo '   MPI_SUPPORT=0|1         - Build with support for MPI (and MPI-IO).'
 	@echo '                             Compiles and links through MPICXX (Default: mpicxx)'
 	@echo '                             unless CXX is given. (Default: 0)'

@@ -23,7 +23,7 @@ RUN export DEBIAN_FRONTEND=noninteractive && \
     echo "[PLATFORM] $DOCKER_BUILD_PLATFORM" && \
     apt update && \
     apt -y upgrade && \
-    apt install -y autoconf automake build-essential cmake debhelper devscripts fakeroot git libaio-dev libboost-filesystem-dev libboost-json-dev libboost-program-options-dev libboost-thread-dev libcurl4-openssl-dev libibverbs-dev libncurses-dev libnuma-dev librdmacm-dev libssl-dev libtool lintian meson ninja-build nasm patch pkg-config python3-pyelftools python3-jinja2 python3-tabulate uuid-dev zlib1g-dev && \
+    apt install -y autoconf automake build-essential cmake debhelper devscripts fakeroot git libaio-dev libboost-filesystem-dev libboost-json-dev libboost-program-options-dev libboost-thread-dev libcurl4-openssl-dev libibverbs-dev libncurses-dev libnuma-dev librdmacm-dev libssl-dev libtool liburing-dev lintian meson ninja-build nasm patch pkg-config python3-pyelftools python3-jinja2 python3-tabulate uuid-dev zlib1g-dev && \
     cd /root/elbencho && \
     make clean-all && \
     make S3_SUPPORT=1 SPDK_SUPPORT=1 LIBFABRIC_SUPPORT=1 BUILD_LIBFABRIC=1 \

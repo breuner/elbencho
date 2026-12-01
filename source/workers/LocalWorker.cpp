@@ -26,8 +26,6 @@
 #include "workers/Worker.h"
 
 #define MKDIR_MODE						0777
-#define AIO_MAX_WAIT_SEC				5
-#define AIO_MAX_EVENTS					4  // max number of events to retrieve in io_getevents()
 
 LocalWorker::LocalWorker(WorkersSharedData* workersSharedData, size_t workerRank) :
 	Worker(workersSharedData, workerRank), opsLog(workersSharedData->progArgs, workerRank),
@@ -315,7 +313,7 @@ void LocalWorker::preparePhase()
     prepareCustomTreePathStores();
 
     initAsyncIOSlots();
-    initLibAio();
+    initAsyncIOEngine();
     winIO.init();
     s3Mode.init();
     initHDFS();
@@ -356,41 +354,42 @@ void LocalWorker::finishPhase()
 	incNumWorkersDone();
 }
 
-void LocalWorker::initLibAio()
+/**
+ * Initialize the async I/O engine for asyncBlockSized(), i.e. the one that this run uses.
+ * Counterpart is uninitAsyncIOEngines(). Called once per worker, which is valid because
+ * progArgs::ioDepth and the engine selection are fixed for the whole run.
+ *
+ * @throw WorkerException on init error or if the engine is not available in this build.
+ */
+void LocalWorker::initAsyncIOEngine()
 {
-#ifdef LIBAIO_SUPPORT
+    const size_t ioDepth = progArgs->getIODepth();
 
-    const size_t maxIODepth = progArgs->getIODepth();
+    if( (ioDepth < 2) || (progArgs->getBenchMode() != BenchMode_POSIX) || progArgs->getUseMmap() )
+        return; // sync I/O or a mode with its own async path (s3, netbench, spdk, mpiio, hdfs)
 
-    if( (maxIODepth < 2) || (progArgs->getBenchMode() == BenchMode_NETBENCH) )
-        return; // no libaio needed
+#ifdef CYGWIN_SUPPORT
+    return; // WinIO::aioBlockSized() is the async engine there
+#endif // CYGWIN_SUPPORT
 
-    libaioContext.ioContext = (io_context_t)0; // zeroing required by io_queue_init
-    libaioContext.iocbVec.resize(maxIODepth);
-    libaioContext.iocbPointerVec.resize(maxIODepth);
-    libaioContext.ioStartTimeVec.resize(maxIODepth);
-
-    int initRes = io_queue_init(maxIODepth, &libaioContext.ioContext);
-    IF_UNLIKELY(initRes)
-        throw WorkerException(std::string("Initializing async IO (io_queue_init) failed. ") +
-            "SysErr: " + strerror(-initRes) ); // (io_queue_init returns negative errno)
-
-#endif // LIBAIO_SUPPORT
+    if(progArgs->getUseGpuFileApi() )
+        gpuFileBatchEngine.init<WorkerException>(ioDepth);
+    else
+    if(progArgs->getUseIoUring() )
+        ioUringEngine.init<WorkerException>(ioDepth);
+    else
+        libAioEngine.init<WorkerException>(ioDepth);
 }
 
-void LocalWorker::uninitLibAio()
+/**
+ * Counterpart to initAsyncIOEngine(). Waits for in-flight I/Os, so this has to be called before
+ * the I/O buffers and GPU buffers get freed.
+ */
+void LocalWorker::uninitAsyncIOEngines()
 {
-#ifdef LIBAIO_SUPPORT
-
-    const size_t maxIODepth = progArgs->getIODepth();
-
-    if(maxIODepth < 2)
-        return; // no libaio needed
-
-    if(libaioContext.ioContext != NULL)
-        io_queue_release(libaioContext.ioContext);
-
-#endif // LIBAIO_SUPPORT
+    gpuFileBatchEngine.uninit();
+    ioUringEngine.uninit();
+    libAioEngine.uninit();
 }
 
 void LocalWorker::initHDFS()
@@ -768,7 +767,7 @@ void LocalWorker::initPhaseFileHandleVecs()
     }
     else
     {
-        // in random file/bdev mode, rwBlockSized/aioBlockSized randomly select FDs from given set
+        // in random file/bdev mode, rwBlockSized/asyncBlockSized randomly pick FDs from given set
 
         // init fileHandles.fdVecPtr
         if(benchMode == BenchMode_SPDK)
@@ -860,7 +859,6 @@ void LocalWorker::nullifyPhaseFunctionPointers()
 	funcRWBlockSized = NULL;
 	funcPositionalWrite = NULL;
 	funcPositionalRead = NULL;
-	funcAioRwPrepper = NULL;
 	funcPreWriteGpuMemcpy = NULL;
 	funcPostReadGpuMemcpy = NULL;
 	funcPreWriteGpuMemcpy = NULL;
@@ -885,6 +883,7 @@ void LocalWorker::initPhaseFunctionPointers(bool isFirstPassOfPhase)
     const bool useSPDK = (progArgs->getBenchMode() == BenchMode_SPDK);
     const bool useMpiIo = (progArgs->getBenchMode() == BenchMode_MPIIO);
     const bool useMmap = progArgs->getUseMmap();
+    const bool useIoUring = progArgs->getUseIoUring();
     const bool useGpuFileApi = progArgs->getUseGpuFileApi();
     const bool useGpuDirectIO = useGpuFileApi || s3Mode.isGpuDirect(); // data lands in gpu bufs
     const BenchPathType benchPathType = progArgs->getBenchPathType();
@@ -893,7 +892,6 @@ void LocalWorker::initPhaseFunctionPointers(bool isFirstPassOfPhase)
     const bool doDirectVerify = progArgs->getDoDirectVerify();
     const bool doReadInline = progArgs->getDoReadInline();
     const unsigned blockVariancePercent = progArgs->getBlockVariancePercent();
-    const unsigned rwMixReadPercent = progArgs->getRWMixReadPercent();
     const uint64_t perThreadWriteRateLimitBps = progArgs->getLimitWriteBps();
     const uint64_t perThreadReadRateLimitBps = progArgs->getLimitReadBps();
     const size_t numRWMixReadThreads = progArgs->getNumRWMixReadThreads();
@@ -966,13 +964,14 @@ void LocalWorker::initPhaseFunctionPointers(bool isFirstPassOfPhase)
             funcRWBlockSized = &LocalWorker::winAioBlockSized;
 #else
         else
+        if(useGpuFileApi)
+            funcRWBlockSized = &LocalWorker::gpuFileBatchBlockSized;
+        else
+        if(useIoUring)
+            funcRWBlockSized = &LocalWorker::ioUringBlockSized;
+        else
             funcRWBlockSized = &LocalWorker::aioBlockSized;
 #endif // CYGWIN_SUPPORT
-
-        funcAioRwPrepper = (ioDepth == 1) ? NULL : &LocalWorker::aioWritePrepper;
-
-        if(rwMixReadPercent && funcAioRwPrepper)
-            funcAioRwPrepper = &LocalWorker::aioRWMixPrepper;
 
         funcPreWriteGpuMemcpy = (areGPUsGiven && !useGpuDirectIO) ?
             &LocalWorker::gpuMemcpyGpuToHost : &LocalWorker::noOpGpuMemcpy;
@@ -1055,10 +1054,14 @@ void LocalWorker::initPhaseFunctionPointers(bool isFirstPassOfPhase)
             funcRWBlockSized = &LocalWorker::winAioBlockSized;
 #else
         else
+        if(useGpuFileApi)
+            funcRWBlockSized = &LocalWorker::gpuFileBatchBlockSized;
+        else
+        if(useIoUring)
+            funcRWBlockSized = &LocalWorker::ioUringBlockSized;
+        else
             funcRWBlockSized = &LocalWorker::aioBlockSized;
 #endif // CYGWIN_SUPPORT
-
-        funcAioRwPrepper = (ioDepth == 1) ? NULL : &LocalWorker::aioReadPrepper;
 
         funcPreWriteGpuMemcpy = &LocalWorker::noOpGpuMemcpy;
         funcPostReadGpuMemcpy = (areGPUsGiven && !useGpuDirectIO) ?
@@ -1116,11 +1119,6 @@ void LocalWorker::initPhaseFunctionPointers(bool isFirstPassOfPhase)
          function. both functions no-op for the direction they don't apply to. */
         funcPreWriteBlockModifier = &LocalWorker::preWriteJournalFillBuf;
         funcPostReadBlockChecker = &LocalWorker::postReadJournalVerifyBuf;
-
-        /* the journal decides read vs write per I/O, so the async prepper must follow that
-            decision instead of re-deriving it (as aioRWMixPrepper would) */
-        if(ioDepth > 1)
-            funcAioRwPrepper = &LocalWorker::aioJournalPrepper;
     }
 
     mpiIo.initPhase(); // (independent or collective calls behind the mpiio wrappers above)
@@ -1258,14 +1256,14 @@ void LocalWorker::allocGPUIOBuffer()
 
 /**
  * Size the per-slot vectors of the async I/O engines, so that they don't have to be allocated in
- * the hot I/O path. (aioBlockSized() gets called once per file in dir mode, so a per-call
+ * the hot I/O path. (asyncBlockSized() gets called once per file in dir mode, so a per-call
  * allocation would happen once per file.)
  *
  * This is called only once per worker from preparePhase(), which is valid because
  * progArgs::ioDepth is fixed for the whole run.
  *
  * Note: intentionally not inside any "#ifdef" and not skipped for "ioDepth < 2", because
- * aioBlockSized()/spdkAioBlockSized() would silently do nothing at all with empty vectors (no
+ * asyncBlockSized()/spdkAioBlockSized() would silently do nothing at all with empty vectors (no
  * slot to submit into => no pending I/O => completion loop never runs), while still returning
  * the full byte count as if all I/O had been done.
  */
@@ -1274,13 +1272,14 @@ void LocalWorker::initAsyncIOSlots()
     const size_t maxIODepth = std::max<size_t>(progArgs->getIODepth(), 1);
 
     asyncFreeSlots.resize(maxIODepth);
+    asyncSlots.resize(maxIODepth);
     asyncIsReadVec.resize(maxIODepth);
     asyncIsRWMixReadVec.resize(maxIODepth);
 }
 
 /**
  * Reset the per-call state of the async I/O engines. Called at the start of each
- * aioBlockSized()/spdkAioBlockSized() call.
+ * asyncBlockSized()/spdkAioBlockSized() call.
  *
  * This is required, not just cosmetic: the engines also have error return paths and throwing
  * paths (e.g. io_submit failure or a failed journal verification), which leave slots taken and
@@ -1357,7 +1356,7 @@ void LocalWorker::cleanup()
 	uninitHDFS();
 	s3Mode.uninit();
     winIO.uninit();
-    uninitLibAio();
+    uninitAsyncIOEngines();
 
 	// reset custom tree mode path store
 	customTreeFiles.clear();
@@ -1606,9 +1605,12 @@ int64_t LocalWorker::rwBlockSized()
 }
 
 /**
- * Loop around libaio read/write to use user-defined block size instead of full file size in one
- * call.
- * Reads/writes the pre-allocated ioBuf. Uses iodepth from progArgs.
+ * Loop around an async I/O engine to read/write the range of the offset generator with up to
+ * iodepth requests in flight, using the user-defined block size. This is the common loop of the
+ * libaio, io_uring and GPU-direct batch engines (see aioBlockSized() and friends); ENGINE only
+ * contributes submission and completion retrieval, see LibAioEngine for the interface.
+ *
+ * Reads/writes the pre-allocated ioBufVec/gpuIOBufVec slots. Uses iodepth from progArgs.
  *
  * If this->fileHandles contains multiple FDs then they will be treated as a striped single range,
  * so sequential IOs would be done round-robin. Thus, this is not suitable if serial processing
@@ -1617,17 +1619,11 @@ int64_t LocalWorker::rwBlockSized()
  * @return similar to pread/pwrite.
  * @throw WorkerException on async IO framework errors.
  */
-int64_t LocalWorker::aioBlockSized()
+template <class ENGINE>
+int64_t LocalWorker::asyncBlockSized(ENGINE& engine)
 {
-#ifndef LIBAIO_SUPPORT
-
-	throw WorkerException("Async IO via libaio requested, but this executable was built without "
-		"libaio support.");
-
-#else // LIBAIO_SUPPORT
-
-	const BenchPhase globalBenchPhase = workersSharedData->currentBenchPhase;
-	const size_t fileHandlesVecSize = fileHandles.fdVecPtr->size();
+    const BenchPhase globalBenchPhase = workersSharedData->currentBenchPhase;
+    const size_t fileHandlesVecSize = fileHandles.fdVecPtr->size();
     const uint64_t fileSize = progArgs->getFileSize();
     const uint64_t fileOffsetBase = progArgs->getFileOffset();
     const bool isSingleFile = (fileHandlesVecSize == 1);
@@ -1635,25 +1631,38 @@ int64_t LocalWorker::aioBlockSized()
     const bool journalEnabled = progArgs->isJournalingEnabled();
     const unsigned rwMixReadPercent = progArgs->getRWMixReadPercent();
 
-	size_t numPending = 0; // num requests submitted and pending for completion
-	size_t numBytesDone = 0; // after successfully completed requests
+    size_t numPending = 0; // num requests submitted and pending for completion
+    size_t numBytesDone = 0; // after successfully completed requests
 
-	struct io_event ioEvents[AIO_MAX_EVENTS];
-	struct timespec ioTimeout;
+    AsyncIOCompletion completions[ASYNCIO_MAX_COMPLETIONS];
 
-    JournalSlotsReleaser journalSlotsReleaser(*this); // for the throwing paths
+    /* scope guards for the throwing and early return paths. in reverse order of declaration:
+        first the in-flight I/Os get awaited, then the journal guards get released. */
+    JournalSlotsReleaser journalSlotsReleaser(*this);
+    AsyncIODrainer<ENGINE> asyncIODrainer(engine);
 
     resetAsyncIOSlots(); // (members, so that the hot path doesn't allocate; see the method)
 
     /* stack of slots that currently have no I/O in flight. taking the next slot to submit into
         is O(1), so the completion path does not have to scan for free slots. */
     std::vector<size_t>& freeSlots = asyncFreeSlots;
+    std::vector<AsyncSlot>& slots = asyncSlots;
+
+    // decide read vs write for the next request, mirroring rwBlockSized()/pwriteRWMixWrapper()
+    auto isNextOpARead = [&]() -> bool
+    {
+        if(benchPhase == BenchPhase_READFILES) // also covers rwmixthreads readers
+            return true;
+
+        return rwMixReadPercent &&
+            ( ( (workerRank + numIOPSSubmitted) % 100) < rwMixReadPercent);
+    };
 
     /* Draw the next offset & block size from rwOffsetGen and submit one request for it into the
        given slot. */
     /* (always_inline, because this is called from both submission sites in the hot I/O path and
         gcc otherwise emits it out-of-line, which costs a call plus closure indirection per I/O) */
-    auto trySubmitSlot = [&](const size_t ioVecIdx) __attribute__( (always_inline) ) -> SubmitRes
+    auto trySubmitSlot = [&](const size_t slotIdx) __attribute__( (always_inline) ) -> SubmitRes
     {
         uint64_t rwOffsetGenNext;
         size_t blockSize;
@@ -1684,11 +1693,13 @@ int64_t LocalWorker::aioBlockSized()
         calcFileIdxAndOffsetStriped(rwOffsetGenNext, fileSize, fileOffsetBase, isSingleFile,
             fileHandlesIdx, currentOffset);
 
+        bool isRead = isNextOpARead();
+
         if(journalEnabled)
-        { /* let the journal decide & lock before prepping the request, because it can turn a
+        { /* let the journal decide & lock before submitting the request, because it can turn a
              rwmix read into an initializing write or skip the I/O altogether. the acquired
              journal lock stays held until this slot's I/O completes. */
-            const JournalBlockIO::Action journalAction = journalBeginIO(ioVecIdx, fileHandlesIdx,
+            const JournalBlockIO::Action journalAction = journalBeginIO(slotIdx, fileHandlesIdx,
                 currentOffset, blockSize, journalGetIntent(rwMixReadPercent) );
 
             IF_UNLIKELY(journalAction == JournalBlockIO::ACTION_DEFER)
@@ -1704,43 +1715,53 @@ int64_t LocalWorker::aioBlockSized()
 
                 return SubmitRes_SKIPPED;
             }
+
+            isRead = (journalAction == JournalBlockIO::ACTION_READ);
         }
 
         const int fd = (*fileHandles.fdVecPtr)[fileHandlesIdx];
+        const GpuFileHandleData* gpuFileHandle = ENGINE::USES_GPU_FILE_HANDLE ?
+            fileHandles.gpuFileHandleDataPtrVec[fileHandlesIdx] : nullptr; /* (compile-time
+            decision; the vec is empty without the GPU-direct file API) */
 
-        libaioContext.iocbPointerVec[ioVecIdx] = &libaioContext.iocbVec[ioVecIdx];
+        AsyncSlot& slot = slots[slotIdx];
 
-        ((*this).*funcAioRwPrepper)(&libaioContext.iocbVec[ioVecIdx], fd, ioBufVec[ioVecIdx],
-            blockSize, currentOffset);
-        libaioContext.iocbVec[ioVecIdx].data = (void*)ioVecIdx; /* the vec index of this request;
-            ioctl.data is caller's private data returned after io_getevents as ioEvents[].data */
-
-        libaioContext.ioStartTimeVec[ioVecIdx] = std::chrono::steady_clock::now();
+        slot.fd = fd;
+        slot.offset = currentOffset;
+        slot.len = blockSize;
+        slot.isRead = isRead;
+        slot.isRWMixRead = isRead && (globalBenchPhase == BenchPhase_CREATEFILES);
+        slot.startT = std::chrono::steady_clock::now();
 
         bool hadToWait = ((*this).*funcRWRateLimiter)(blockSize, isInterruptionRequested);
         IF_UNLIKELY(hadToWait) // invalidate start time of all pending due to rate limiter wait
-            for(std::chrono::steady_clock::time_point& startT : libaioContext.ioStartTimeVec)
-                startT = std::chrono::steady_clock::time_point::min();
+            for(AsyncSlot& pendingSlot : slots)
+                pendingSlot.startT = std::chrono::steady_clock::time_point::min();
 
-        ((*this).*funcPreWriteBlockModifier)(ioBufVec[ioVecIdx], gpuIOBufVec[ioVecIdx], blockSize,
-            currentOffset);
-        ((*this).*funcPreWriteGpuMemcpy)(ioBufVec[ioVecIdx], gpuIOBufVec[ioVecIdx], blockSize);
-
-        FileTk::flock<WorkerException>( (*fileHandles.fdVecPtr)[fileHandlesIdx], fileLockType,
-            currentOffset, blockSize, libaioContext.iocbVec[ioVecIdx].aio_lio_opcode==IO_CMD_PWRITE,
-            false /*isUnlock*/, NULL);
-
-        int submitRes = io_submit(libaioContext.ioContext, 1,
-            &libaioContext.iocbPointerVec[ioVecIdx] );
-        IF_UNLIKELY(submitRes != 1)
+        if(!isRead)
         {
-            FileTk::flock<WorkerException>( (*fileHandles.fdVecPtr)[fileHandlesIdx], fileLockType,
-                currentOffset, blockSize, true /*ignored*/, true /*isUnlock*/, NULL);
+            ((*this).*funcPreWriteBlockModifier)(ioBufVec[slotIdx], gpuIOBufVec[slotIdx],
+                blockSize, currentOffset);
+            ((*this).*funcPreWriteGpuMemcpy)(ioBufVec[slotIdx], gpuIOBufVec[slotIdx], blockSize);
+        }
 
-            throw WorkerException(std::string("Async IO submission (io_submit) failed. ") +
-                "NumRequests: " + std::to_string(numPending) + "; "
+        FileTk::flock<WorkerException>(fd, fileLockType, currentOffset, blockSize,
+            !isRead /*isWrite*/, false /*isUnlock*/, NULL);
+
+        OPLOG_PRE_OP(isRead ? ENGINE::READ_OP_NAME : ENGINE::WRITE_OP_NAME, std::to_string(fd),
+            currentOffset, blockSize);
+
+        const int submitRes = engine.submit(slotIdx, fd, gpuFileHandle, ioBufVec[slotIdx],
+            gpuIOBufVec[slotIdx], blockSize, currentOffset, isRead);
+        IF_UNLIKELY(submitRes)
+        {
+            FileTk::flock<WorkerException>(fd, fileLockType, currentOffset, blockSize,
+                true /*ignored*/, true /*isUnlock*/, NULL);
+
+            throw WorkerException(std::string("Async IO submission failed. ") +
+                "NumPending: " + std::to_string(numPending) + "; "
                 "ReturnCode: " + std::to_string(submitRes) + "; "
-                "SysErr: " + strerror(-submitRes) ); // (io_submit returns negative errno)
+                "Error: " + ENGINE::errStr(submitRes) );
         }
 
         numIOPSSubmitted++;
@@ -1768,51 +1789,49 @@ int64_t LocalWorker::aioBlockSized()
             freeSlots.pop_back();
             numPending++;
         }
+
+        // hand the queued requests to the engine (one syscall per round for io_uring)
+        const int flushRes = engine.flush();
+        IF_UNLIKELY(flushRes)
+            throw WorkerException(std::string("Async IO submission flush failed. ") +
+                "NumPending: " + std::to_string(numPending) + "; "
+                "ReturnCode: " + std::to_string(flushRes) + "; "
+                "Error: " + ENGINE::errStr(flushRes) );
     };
 
     // P H A S E 1: initial seed of io submissions up to full ioDepth
 
     fillIdleSlots();
 
+    // P H A S E 2: wait for submissions to complete and submit new requests if bytes left
 
-	// P H A S E 2: wait for submissions to complete and submit new requests if bytes left
+    while(numPending)
+    {
+        const int numCompleted = engine.wait(ASYNCIO_MAX_WAIT_SEC, completions,
+            ASYNCIO_MAX_COMPLETIONS);
+        IF_UNLIKELY(!numCompleted)
+        { // timeout expired; that's ok, as we set a short timeout to check interruptions
+            checkInterruptionRequest();
+            continue;
+        }
+        else
+        IF_UNLIKELY(numCompleted < 0)
+            throw WorkerException(std::string("Waiting for async IO completions failed. ") +
+                "NumPending: " + std::to_string(numPending) + "; "
+                "ReturnCode: " + std::to_string(numCompleted) + "; "
+                "Wait time: " + std::to_string(ASYNCIO_MAX_WAIT_SEC) + "; "
+                "Error: " + ENGINE::errStr(numCompleted) );
 
-	while(numPending)
-	{
-		ioTimeout.tv_sec = AIO_MAX_WAIT_SEC;
-		ioTimeout.tv_nsec = 0;
+        // check result of completed requests and reuse their slots if any blocks left to submit
 
-        int eventsRes = io_getevents(libaioContext.ioContext, 1, AIO_MAX_EVENTS, ioEvents,
-            &ioTimeout);
-		IF_UNLIKELY(!eventsRes)
-		{ // timeout expired; that's ok, as we set a short timeout to check interruptions
-			checkInterruptionRequest();
-			continue;
-		}
-		else
-		IF_UNLIKELY(eventsRes < 0)
-		{
-			throw WorkerException(std::string("Getting async IO events (io_getevents) failed. ") +
-				"NumPending: " + std::to_string(numPending) + "; "
-				"ReturnCode: " + std::to_string(eventsRes) + "; "
-				"Wait time: " + std::to_string(AIO_MAX_WAIT_SEC) + "; "
-				"Wait time left: " + std::to_string(ioTimeout.tv_sec) + "; "
-				"SysErr: " + strerror(-eventsRes) ); // (io_getevents returns negative errno)
-		}
+        for(int completionIdx = 0; completionIdx < numCompleted; completionIdx++)
+        {
+            const AsyncIOCompletion& completion = completions[completionIdx];
+            const size_t slotIdx = completion.slot;
+            const AsyncSlot& slot = slots[slotIdx];
+            const char* opName = slot.isRead ? ENGINE::READ_OP_NAME : ENGINE::WRITE_OP_NAME;
 
-		// check result of completed iocbs and reuse them if any blocks left to submit
-
-		for(int eventIdx = 0; eventIdx < eventsRes; eventIdx++)
-		{
-			// ioEvents[].res2 is negative errno for aio framework errors, 0 means no error
-			// ioEvents[].res is actually read/written bytes when res2==0 or negative errno
-			/* note: all messy with res/res2, because defined as ulong, but examples need them
-				interpreted as int for errors, which can overlap valid partial writes on 64bit */
-
-            const size_t ioVecIdx = (size_t)ioEvents[eventIdx].data; // caller priv data is vec idx
-
-			IF_UNLIKELY(ioEvents[eventIdx].res2 ||
-				(ioEvents[eventIdx].res != ioEvents[eventIdx].obj->u.c.nbytes) )
+            IF_UNLIKELY(completion.engineErr || (completion.res != (ssize_t)slot.len) )
             { /* unexpected result. (the journal guard of this slot - and of all others still in
                  flight - gets released by journalSlotsReleaser; journal cells of a failed write
                  are deliberately left at 0, i.e. "uninitialized", because a failed or partial
@@ -1820,109 +1839,116 @@ int64_t LocalWorker::aioBlockSized()
 
                 /* log the failed completion before any of this block's exits, so that each
                     logged submission has a counterpart also when things go wrong */
-                OPLOG_POST_OP(
-                    (ioEvents[eventIdx].obj->aio_lio_opcode == IO_CMD_PREAD) ?
-                        "aioread" : "aiowrite",
-                    std::to_string(ioEvents[eventIdx].obj->aio_fildes),
-                    ioEvents[eventIdx].obj->u.c.offset, ioEvents[eventIdx].obj->u.c.nbytes,
+                OPLOG_POST_OP(opName, std::to_string(slot.fd), slot.offset, slot.len,
                     true /*isError*/);
 
-				if(ioEvents[eventIdx].res2)
-					throw WorkerException(std::string("Async IO framework error. ") +
-						"NumPending: " + std::to_string(numPending) + "; "
-						"res: " + std::to_string(ioEvents[eventIdx].res) + "; "
-						"res2: " + std::to_string(ioEvents[eventIdx].res2) + "; "
-						"IO size: " + std::to_string(ioEvents[eventIdx].obj->u.c.nbytes) + "; "
-						"SysErr: " + strerror(-(int)ioEvents[eventIdx].res2) );
+                FileTk::flock<WorkerException>(slot.fd, fileLockType, slot.offset, slot.len,
+                    true /*ignored*/, true /*isUnlock*/, NULL);
 
-	            FileTk::flock<WorkerException>(ioEvents[eventIdx].obj->aio_fildes, fileLockType,
-	                ioEvents[eventIdx].obj->u.c.offset, ioEvents[eventIdx].obj->u.c.nbytes,
-	                true /*ignored*/, true /*isUnlock*/, NULL);
+                if(completion.engineErr)
+                    throw WorkerException(std::string("Async IO framework error. ") +
+                        "NumPending: " + std::to_string(numPending) + "; "
+                        "IO size: " + std::to_string(slot.len) + "; "
+                        "Error: " + ENGINE::errStr(completion.engineErr) );
 
-				if( (int)ioEvents[eventIdx].res < 0)
-				{
-					errno = -(int)ioEvents[eventIdx].res; // res is negative errno
-					return -1;
-				}
+                if(completion.res < 0)
+                {
+                    errno = -(int)completion.res; // res is negative errno
+                    return -1;
+                }
 
-				// partial read/write, so return what we got so far
-				return (numBytesDone + ioEvents[eventIdx].res);
-			}
+                // partial read/write, so return what we got so far
+                return (numBytesDone + completion.res);
+            }
 
-            FileTk::flock<WorkerException>(ioEvents[eventIdx].obj->aio_fildes, fileLockType,
-                ioEvents[eventIdx].obj->u.c.offset, ioEvents[eventIdx].obj->u.c.nbytes,
+            FileTk::flock<WorkerException>(slot.fd, fileLockType, slot.offset, slot.len,
                 true /*ignored*/, true /*isUnlock*/, NULL);
 
-            /* counterpart to the OPLOG_PRE_OP of the aio preppers. logged here, where the I/O
-                result is known, and thus before the post-read processing below - just like the
-                sync wrappers (e.g. preadWrapper() ) log directly after their syscall and before
-                the data verification of their caller. */
-            OPLOG_POST_OP(
-                (ioEvents[eventIdx].obj->aio_lio_opcode == IO_CMD_PREAD) ?
-                    "aioread" : "aiowrite",
-                std::to_string(ioEvents[eventIdx].obj->aio_fildes),
-                ioEvents[eventIdx].obj->u.c.offset, ioEvents[eventIdx].obj->u.c.nbytes,
+            /* counterpart to the OPLOG_PRE_OP at submission. logged here, where the I/O result is
+                known, and thus before the post-read processing below - just like the sync
+                wrappers (e.g. preadWrapper() ) log directly after their syscall and before the
+                data verification of their caller. */
+            OPLOG_POST_OP(opName, std::to_string(slot.fd), slot.offset, slot.len,
                 false /*isError*/);
 
             if(journalEnabled) // make this slot's journal context the active one for the checker
-                activeJournalIO = &journalIOSlots[ioVecIdx];
+                activeJournalIO = &journalIOSlots[slotIdx];
 
-			((*this).*funcPostReadGpuMemcpy)(ioBufVec[ioVecIdx], gpuIOBufVec[ioVecIdx],
-				ioEvents[eventIdx].obj->u.c.nbytes);
-			((*this).*funcPostReadBlockChecker)( (char*)ioEvents[eventIdx].obj->u.c.buf,
-				gpuIOBufVec[ioVecIdx], ioEvents[eventIdx].obj->u.c.nbytes,
-				ioEvents[eventIdx].obj->u.c.offset);
+            if(slot.isRead)
+            {
+                ((*this).*funcPostReadGpuMemcpy)(ioBufVec[slotIdx], gpuIOBufVec[slotIdx],
+                    slot.len);
+                ((*this).*funcPostReadBlockChecker)(ioBufVec[slotIdx], gpuIOBufVec[slotIdx],
+                    slot.len, slot.offset);
+            }
 
-            freeSlots.push_back(ioVecIdx);
+            freeSlots.push_back(slotIdx);
             numPending--;
 
             if(journalEnabled)
-                journalCommitIO(ioVecIdx); /* commits new generations for a write and releases
+                journalCommitIO(slotIdx); /* commits new generations for a write and releases
                     the journal lock that this slot held since its submission */
 
-			// calc io operation latency
-			std::chrono::steady_clock::time_point ioEndT = std::chrono::steady_clock::now();
-			std::chrono::microseconds ioElapsedMicroSec =
-				std::chrono::duration_cast<std::chrono::microseconds>
-				(ioEndT - libaioContext.ioStartTimeVec[ioVecIdx] );
+            // calc io operation latency
+            std::chrono::steady_clock::time_point ioEndT = std::chrono::steady_clock::now();
+            std::chrono::microseconds ioElapsedMicroSec =
+                std::chrono::duration_cast<std::chrono::microseconds>(ioEndT - slot.startT);
 
-			numBytesDone += ioEvents[eventIdx].res;
+            numBytesDone += completion.res;
 
-			// inc special rwmix read stats
-			if(	(ioEvents[eventIdx].obj->aio_lio_opcode == IO_CMD_PREAD) &&
-				(globalBenchPhase == BenchPhase_CREATEFILES) )
-			{ // this is a read in a write phase => inc rwmix read stats
+            if(slot.isRWMixRead)
+            { // this is a read in a write phase => inc rwmix read stats
                 // don't count latency if this I/O had to wait for rate limiter
-                IF_LIKELY(libaioContext.ioStartTimeVec[ioVecIdx] !=
-                    std::chrono::steady_clock::time_point::min() )
+                IF_LIKELY(slot.startT != std::chrono::steady_clock::time_point::min() )
                     iopsLatHistoReadMix.addLatency(ioElapsedMicroSec.count() );
 
-				atomicLiveOpsReadMix.numBytesDone += ioEvents[eventIdx].res;
-				atomicLiveOpsReadMix.numIOPSDone++;
-			}
-			else
-			{
+                atomicLiveOpsReadMix.numBytesDone += completion.res;
+                atomicLiveOpsReadMix.numIOPSDone++;
+            }
+            else
+            {
                 // don't count latency if this I/O had to wait for rate limiter
-                IF_LIKELY(libaioContext.ioStartTimeVec[ioVecIdx] !=
-                    std::chrono::steady_clock::time_point::min() )
+                IF_LIKELY(slot.startT != std::chrono::steady_clock::time_point::min() )
                     iopsLatHisto.addLatency(ioElapsedMicroSec.count() );
 
-				atomicLiveOps.numBytesDone += ioEvents[eventIdx].res;
-				atomicLiveOps.numIOPSDone++;
-			}
+                atomicLiveOps.numBytesDone += completion.res;
+                atomicLiveOps.numIOPSDone++;
+            }
 
-			checkInterruptionRequest();
+            checkInterruptionRequest();
 
-        } // end of for loop over completed iocbs
+        } // end of for loop over completed requests
 
         // completed slots are free now, so get them busy again
         fillIdleSlots();
 
-	} // end of while loop until all blocks completed
+    } // end of while loop until all blocks completed
 
-	return rwOffsetGen->getNumBytesTotal();
+    return rwOffsetGen->getNumBytesTotal();
+}
 
-#endif // LIBAIO_SUPPORT
+/**
+ * asyncBlockSized() with the libaio engine, the default for "--iodepth" greater than 1.
+ */
+int64_t LocalWorker::aioBlockSized()
+{
+    return asyncBlockSized(libAioEngine);
+}
+
+/**
+ * asyncBlockSized() with the io_uring engine ("--iouring").
+ */
+int64_t LocalWorker::ioUringBlockSized()
+{
+    return asyncBlockSized(ioUringEngine);
+}
+
+/**
+ * asyncBlockSized() with the batch engine of the GPU-direct file API ("--gpufile").
+ */
+int64_t LocalWorker::gpuFileBatchBlockSized()
+{
+    return asyncBlockSized(gpuFileBatchEngine);
 }
 
 
@@ -1971,7 +1997,7 @@ int64_t LocalWorker::spdkAioBlockSized()
         is O(1), so the completion path does not have to scan for free slots. */
     std::vector<size_t>& freeSlots = asyncFreeSlots;
 
-    // decide read vs write for the next request, mirroring rwBlockSized()/aioRWMixPrepper()
+    // decide read vs write for the next request, mirroring rwBlockSized()/asyncBlockSized()
     auto isNextOpARead = [&]() -> bool
     {
         if(benchPhase == BenchPhase_READFILES) // also covers rwmixthreads readers
@@ -2384,8 +2410,8 @@ void LocalWorker::journalFillTileBlock(char* buf, size_t len, off_t blockAligned
 
 /**
  * Map this worker's read/write decision for the next I/O to the corresponding journal intent.
- * (Used by the async engines, where the read/write decision otherwise only materializes inside
- * funcAioRwPrepper; the sync engine derives both from one branch instead.)
+ * (Used by the async engines, which decide read/write per slot; the sync engine derives both
+ * from one branch instead.)
  */
 JournalBlockIO::Intent LocalWorker::journalGetIntent(unsigned rwMixReadPercent)
 {
@@ -2590,7 +2616,7 @@ void LocalWorker::bufFill(char* buf, uint64_t fillValue, size_t bufLen)
 void LocalWorker::preWriteBufRandRefill(char* hostIOBuf, char* gpuIOBuf, size_t bufLen,
 	off_t fileOffset)
 {
-	// note: this same logic is used in aioRWMixPrepper/pwriteRWMixWrapper
+    // note: this same logic is used in asyncBlockSized()/pwriteRWMixWrapper
 	if( ( (workerRank + numIOPSSubmitted) % 100) < progArgs->getRWMixReadPercent() )
 		return; // this is a read in rwmix mode, so no need for refill in this round
 
@@ -2621,7 +2647,7 @@ void LocalWorker::preWriteBufRandRefill(char* hostIOBuf, char* gpuIOBuf, size_t 
 void LocalWorker::preWriteBufRandRefillGpu(char* hostIOBuf, char* gpuIOBuf, size_t bufLen,
 	off_t fileOffset)
 {
-	// note: this same logic is used in aioRWMixPrepper/pwriteRWMixWrapper
+    // note: this same logic is used in asyncBlockSized()/pwriteRWMixWrapper
 	if( ( (workerRank + numIOPSSubmitted) % 100) < progArgs->getRWMixReadPercent() )
 		return; // this is a read in rwmix mode, so no need for refill in this round
 
@@ -2659,119 +2685,6 @@ void LocalWorker::preWriteBufRandRefillGpuSync(char* hostIOBuf, char* gpuIOBuf, 
     gpuRandGen.sync<WorkerException>();
 }
 
-
-/**
- * Simple wrapper for io_prep_pwrite().
- */
-void LocalWorker::aioWritePrepper(struct iocb* iocb, int fd, void* buf, size_t count,
-	long long offset)
-{
-#ifndef LIBAIO_SUPPORT
-
-	throw WorkerException("Async IO via libaio requested, but this executable was built without "
-		"libaio support.");
-
-#else // LIBAIO_SUPPORT
-
-    OPLOG_PRE_OP("aiowrite", std::to_string(fd), offset, count);
-
-	io_prep_pwrite(iocb, fd, buf, count, offset);
-
-#endif // LIBAIO_SUPPORT
-}
-
-/**
- * Simple wrapper for io_prep_pread().
- */
-void LocalWorker::aioReadPrepper(struct iocb* iocb, int fd, void* buf, size_t count,
-	long long offset)
-{
-#ifndef LIBAIO_SUPPORT
-
-	throw WorkerException("Async IO via libaio requested, but this executable was built without "
-		"libaio support.");
-
-#else // LIBAIO_SUPPORT
-
-    OPLOG_PRE_OP("aioread", std::to_string(fd), offset, count);
-
-	io_prep_pread(iocb, fd, buf, count, offset);
-
-#endif // LIBAIO_SUPPORT
-}
-
-/**
- * Within a write phase, send user-defined pecentage of block reads for mixed r/w.
- *
- * Parameters are similar to io_prep_p{write,read}.
- */
-void LocalWorker::aioRWMixPrepper(struct iocb* iocb, int fd, void* buf, size_t count,
-	long long offset)
-{
-#ifndef LIBAIO_SUPPORT
-
-	throw WorkerException("Async IO via libaio requested, but this executable was built without "
-		"libaio support.");
-
-#else // LIBAIO_SUPPORT
-
-	// example: 40% means 40 out of 100 submitted blocks will be reads, the remaining 60 are writes
-
-	/* note: keep in mind that this also needs to work with lots of small files, so percentage needs
-		to work between different files. (numIOPSSubmitted ensures that below; numIOPSDone would not
-		work for this because aio would not inc counter directly on submission.) */
-
-	// note: workerRank is used to have skew between different worker threads
-	// note: this same logic is used in preWriteBufRandRefill/preWriteBufRandRefillFast
-	if( ( (workerRank + numIOPSSubmitted) % 100) >= progArgs->getRWMixReadPercent() )
-    {
-        OPLOG_PRE_OP("aiowrite", std::to_string(fd), offset, count);
-
-        io_prep_pwrite(iocb, fd, buf, count, offset);
-    }
-    else
-    {
-        OPLOG_PRE_OP("aioread", std::to_string(fd), offset, count);
-
-        io_prep_pread(iocb, fd, buf, count, offset);
-    }
-
-#endif // LIBAIO_SUPPORT
-}
-
-/**
- * Prep a read or write based on what the journal decided for this I/O (see
- * JournalBlockIO::begin() ), which is why this replaces aioWritePrepper/aioReadPrepper/
- * aioRWMixPrepper whenever journaling is enabled: an uninitialized block can turn a rwmix read
- * into an initializing write, so the decision cannot be re-derived here.
- *
- * Parameters are similar to io_prep_p{write,read}.
- */
-void LocalWorker::aioJournalPrepper(struct iocb* iocb, int fd, void* buf, size_t count,
-    long long offset)
-{
-#ifndef LIBAIO_SUPPORT
-
-    throw WorkerException("Async IO via libaio requested, but this executable was built without "
-        "libaio support.");
-
-#else // LIBAIO_SUPPORT
-
-    if(activeJournalIO->isWrite() )
-    {
-        OPLOG_PRE_OP("aiowrite", std::to_string(fd), offset, count);
-
-        io_prep_pwrite(iocb, fd, buf, count, offset);
-    }
-    else
-    {
-        OPLOG_PRE_OP("aioread", std::to_string(fd), offset, count);
-
-        io_prep_pread(iocb, fd, buf, count, offset);
-    }
-
-#endif // LIBAIO_SUPPORT
-}
 
 /**
  * Noop for cases where no rate limit selected by user.

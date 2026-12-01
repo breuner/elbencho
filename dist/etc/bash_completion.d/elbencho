@@ -78,6 +78,7 @@ _elbencho_opts()
         --infloop
         --interrupt
         --iodepth
+        --iouring
         --iterations
         --journalblock
         --journaldir

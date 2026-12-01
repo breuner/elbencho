@@ -29,7 +29,8 @@ Frequently Used Options:
   --direct              Use direct IO.
   --iodepth arg         Depth of I/O queue per thread for asynchronous 
                         read/write. Setting this to 2 or higher turns on async 
-                        I/O. (Default: 1)
+                        I/O (libaio, or io_uring with "--iouring"). (Default: 
+                        1)
   --lat                 Show minimum, average and maximum latency for 
                         read/write operations and entries. In read and write 
                         phases, entry latency includes file open, read/write 

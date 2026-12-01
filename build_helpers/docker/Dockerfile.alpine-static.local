@@ -16,7 +16,7 @@ ARG NUM_JOBS
 ENV ELBENCHO_MARCH=${ELBENCHO_MARCH}
 ENV NUM_JOBS=${NUM_JOBS}
 
-RUN apk add bash boost-dev build-base gcc g++ git libaio-dev make numactl-dev \
+RUN apk add bash boost-dev build-base gcc g++ git libaio-dev liburing-dev make numactl-dev \
     cmake curl-dev curl-static openssl-libs-static \
     boost-static zlib-static libretls-static nghttp2-static nghttp3-static \
     brotli-static sudo tar libidn2-static libunistring-static \
@@ -53,7 +53,7 @@ FROM alpine:3 AS installer
 
 COPY --from=builder /usr/local/bin/elbencho /usr/local/bin
 
-RUN apk add boost-regex boost-program_options libaio libcurl libstdc++ \
+RUN apk add boost-regex boost-program_options libaio libcurl libstdc++ liburing \
         numactl && \
     ln -s /usr/local/bin/elbencho /usr/bin/elbencho
 

@@ -22,7 +22,8 @@ Frequently Used Options:
                         relative to this offset. (Default: 0)
   --iodepth arg         Depth of I/O queue per thread for asynchronous 
                         read/write. Setting this to 2 or higher turns on async 
-                        I/O. (Default: 1)
+                        I/O (libaio, or io_uring with "--iouring"). (Default: 
+                        1)
   --rand                Read/write at random offsets.
   --randamount arg      Number of bytes to write/read when using random 
                         offsets. (Default: Set to aggregate file size)

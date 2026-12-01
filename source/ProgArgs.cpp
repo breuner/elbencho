@@ -407,7 +407,12 @@ void ProgArgs::defineAllowedArgs()
 			"Interrupt current benchmark phase on given service mode hosts.")
 /*io*/	(ARG_IODEPTH_LONG, bpo::value(&this->ioDepth),
 			"Depth of I/O queue per thread for asynchronous I/O. Setting this to 2 or higher "
-			"turns on async I/O. (Default: 1)")
+            "turns on async I/O: libaio, or io_uring with \"--" ARG_IOURING_LONG "\"; the "
+            "GPU-direct file API uses its batch interface. (Default: 1)")
+/*io*/  (ARG_IOURING_LONG, bpo::bool_switch(&this->useIoUring),
+            "Use io_uring instead of libaio for asynchronous I/O. Requires \"--"
+            ARG_IODEPTH_LONG "\" greater than 1. Some systems disable io_uring by default "
+			"(\"sysctl kernel.io_uring_disabled\").")
 /*jo*/  (ARG_JOURNALBLOCK_LONG, bpo::value(&this->journalBlockSizeOrigStr),
             "Minimum block size tracked by the write journal (see \"--" ARG_JOURNALDIR_LONG "\"). "
             "All I/O block sizes (\"-" ARG_BLOCK_SHORT "\") must be equal to or an exact multiple "
@@ -868,6 +873,7 @@ void ProgArgs::defineDefaults()
     this->useExtendedLiveJSON = false;
     this->useGpuFileBufReg = false;
     this->useHDFS = false;
+    this->useIoUring = false;
     this->useMmap = false;
     this->useNoFDSharing = false;
     this->useOpsLogLocking = false;
@@ -1318,7 +1324,55 @@ void ProgArgs::checkArgs()
     s3Args.precreateMpuSharingUploadIDs(*this); // requires customTree to be initialized
 
 	if(useGpuFileApi && (ioDepth > 1) && (benchMode != BenchMode_S3) )
-		throw ProgException("GPU-direct file API (cuFile/hipFile) does not support \"IO depth > 1\"");
+    { // async GPU-direct I/O goes through the batch API of cuFile/hipFile (GpuFileBatchEngine)
+        if(ioDepth > GPUFILE_BATCH_MAX_DEPTH)
+            throw ProgException("GPU-direct file API (cuFile/hipFile) batch queue supports at "
+                "most " + std::to_string(GPUFILE_BATCH_MAX_DEPTH) + " entries per thread "
+                "(\"--" ARG_IODEPTH_LONG "\"). Given: " + std::to_string(ioDepth) );
+
+        for(const auto& sizeAndWeight : blockSizeMix.getSizesAndWeights() )
+            if( (sizeAndWeight.first % GPUFILE_BATCH_ALIGN) != 0)
+                throw ProgException("Block size for GPU-direct file API batch I/O "
+                    "(\"--" ARG_IODEPTH_LONG "\" > 1) is not a multiple of required size. "
+                    "Block size: " + std::to_string(sizeAndWeight.first) + "; "
+                    "Required size: " + std::to_string(GPUFILE_BATCH_ALIGN) );
+
+        if( (fileOffset % GPUFILE_BATCH_ALIGN) != 0)
+            throw ProgException("Offset for GPU-direct file API batch I/O "
+                "(\"--" ARG_IODEPTH_LONG "\" > 1) is not a multiple of required size. "
+                "Offset: " + std::to_string(fileOffset) + "; "
+                "Required size: " + std::to_string(GPUFILE_BATCH_ALIGN) );
+
+        if(!useGpuFileDriverOpen)
+        { // the batch handle gets set up in worker preparation, before the first file handle
+            LOGGER(Log_VERBOSE, "NOTE: GPU-direct file API batch I/O requires the driver to be "
+                "opened explicitly. Enabling \"--" ARG_GPUFILEDRIVEROPEN_LONG "\"." << std::endl);
+
+            useGpuFileDriverOpen = true;
+        }
+    }
+
+    if(useGpuFileApi && !journalDirStr.empty() )
+        throw ProgException("Journaled data verification (\"--" ARG_JOURNALDIR_LONG "\") cannot "
+            "be used together with the GPU-direct file API (cuFile/hipFile), because the journal "
+            "fills and verifies the host buffers, which GPU-direct I/O does not use.");
+
+    if(useIoUring)
+    {
+#ifndef LIBURING_SUPPORT
+        throw ProgException("io_uring requested (\"--" ARG_IOURING_LONG "\"), but this executable "
+            "was built without liburing support.");
+#endif // LIBURING_SUPPORT
+
+        if(ioDepth < 2)
+            throw ProgException("io_uring (\"--" ARG_IOURING_LONG "\") requires "
+                "\"--" ARG_IODEPTH_LONG "\" greater than 1.");
+
+        if( (benchMode != BenchMode_POSIX) || useGpuFileApi || useMmap)
+            throw ProgException("io_uring (\"--" ARG_IOURING_LONG "\") is only available for "
+                "asynchronous POSIX file and block device I/O, not for S3, HDFS, SPDK, MPI-IO, "
+                "netbench, memory mapped I/O or the GPU-direct file API.");
+    }
 
 	if(useGpuFileApi && !useDirectIO)
 	{
@@ -3197,7 +3251,8 @@ void ProgArgs::printHelpBlockDev()
             "given \"--" ARG_FILESIZE_LONG "\" is relative to this offset. (Default: 0)")
 		(ARG_IODEPTH_LONG, bpo::value(&this->ioDepth),
 			"Depth of I/O queue per thread for asynchronous read/write. Setting this to 2 or "
-			"higher turns on async I/O. (Default: 1)")
+            "higher turns on async I/O (libaio, or io_uring with \"--" ARG_IOURING_LONG "\"). "
+            "(Default: 1)")
 		(ARG_RANDOMOFFSETS_LONG, bpo::bool_switch(&this->useRandomOffsets),
 			"Read/write at random offsets.")
 		(ARG_RANDOMAMOUNT_LONG, bpo::value(&this->randomAmount),
@@ -3313,7 +3368,8 @@ void ProgArgs::printHelpMultiFile()
 			"Use direct IO.")
 		(ARG_IODEPTH_LONG, bpo::value(&this->ioDepth),
 			"Depth of I/O queue per thread for asynchronous read/write. Setting this to 2 or "
-			"higher turns on async I/O. (Default: 1)")
+            "higher turns on async I/O (libaio, or io_uring with \"--" ARG_IOURING_LONG "\"). "
+            "(Default: 1)")
 		(ARG_LATENCY_LONG, bpo::bool_switch(&this->showLatency),
 			"Show minimum, average and maximum latency for read/write operations and entries. "
 			"In read and write phases, entry latency includes file open, read/write and close.")
@@ -3568,6 +3624,12 @@ void ProgArgs::printVersionAndBuildInfo()
 	notIncludedStream << "libaio ";
 #endif
 
+#ifdef LIBURING_SUPPORT
+    includedStream << "liburing ";
+#else
+    notIncludedStream << "liburing ";
+#endif
+
     netBenchArgs.printBuildInfo(includedStream, notIncludedStream);
 
 #ifdef LIBNUMA_SUPPORT
@@ -3691,6 +3753,7 @@ void ProgArgs::setFromPropertyTreeForService(bpt::ptree& tree)
 	useDirectIO = tree.get<bool>(ARG_DIRECTIO_LONG);
 	useGpuFileBufReg = tree.get<bool>(ARG_GDSBUFREG_LONG);
 	useHDFS = tree.get<bool>(ARG_HDFS_LONG);
+    useIoUring = tree.get<bool>(ARG_IOURING_LONG);
 	useMmap = tree.get<bool>(ARG_MMAP_LONG);
 	useNoFDSharing = tree.get<bool>(ARG_NOFDSHARING_LONG);
 	useOpsLogLocking = tree.get<bool>(ARG_OPSLOGLOCKING_LONG);
@@ -3797,6 +3860,7 @@ void ProgArgs::getAsPropertyTreeForService(bpt::ptree& outTree, size_t serviceRa
 	outTree.put(ARG_INFINITEIOLOOP_LONG, doInfiniteIOLoop);
 	outTree.put(ARG_INTEGRITYCHECK_LONG, integrityCheckSalt);
 	outTree.put(ARG_IODEPTH_LONG, ioDepth);
+    outTree.put(ARG_IOURING_LONG, useIoUring);
 	outTree.put(ARG_LIMITREAD_LONG, limitReadBps);
 	outTree.put(ARG_LIMITWRITE_LONG, limitWriteBps);
 	outTree.put(ARG_MADVISE_LONG, madviseFlags);

@@ -20,6 +20,10 @@
     #include <hipfile.h>
 #endif
 
+#ifdef LIBURING_SUPPORT
+    #include <liburing.h>
+#endif
+
 /**
  * Minimal program to be built as part of auto detection of available system libs etc.
  */

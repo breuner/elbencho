@@ -6,9 +6,11 @@
 * Added support for direct AMD GPU memory access via hipFile API.
   * Build option `HIPFILE_SUPPORT` gets automatically enabled when development headers are found.
   * See options `--gpuids` and `--gpudirect`.
+* Added support for async file IO to/from GPU memory via `--iodepth` based on batch API.
+* Added support for async file IO based on io_uring via new `--iouring` parameter as alternative to `libaio`.
 
 ### General Changes
-* Updated mimalloc lib for static builds to latest v3.7.1.
+* Updated mimalloc lib for static builds to latest v3.7.2.
 
 ### Fixes
 * Fixed detection of absolute paths in Windows native path format for distributed runs.

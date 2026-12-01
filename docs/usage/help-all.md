@@ -168,8 +168,13 @@ All options in alphabetical order:
   --interrupt             Interrupt current benchmark phase on given service 
                           mode hosts.
   --iodepth arg           Depth of I/O queue per thread for asynchronous I/O. 
-                          Setting this to 2 or higher turns on async I/O. 
-                          (Default: 1)
+                          Setting this to 2 or higher turns on async I/O: 
+                          libaio, or io_uring with "--iouring"; the GPU-direct 
+                          file API uses its batch interface. (Default: 1)
+  --iouring               Use io_uring instead of libaio for asynchronous I/O. 
+                          Requires "--iodepth" greater than 1. Some systems 
+                          disable io_uring by default ("sysctl 
+                          kernel.io_uring_disabled").
   --journalblock arg      Minimum block size tracked by the write journal (see 
                           "--journaldir"). All I/O block sizes ("-b") must be 
                           equal to or an exact multiple of this, and so must 

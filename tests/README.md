@@ -36,10 +36,12 @@ Tests for optional backends are enabled explicitly (`-s` for S3, `-p` for SPDK,
 `-r` for the S3-over-RDMA plugins) and skip themselves if the given binary was
 built without the feature. The netbench tests are part of the default set, and
 so is `tests_posix/gpu-filemode.t`, which writes and reads files through GPU
-memory (`--gpuids`, then `--gpudirect`) with data verification: it skips without
-a GPU build or a GPU (the first one that `nvidia-smi` or `amd-smi` lists, or
-`ELBENCHO_TEST_GPU_ID`), and its GPU-direct round skips without the file API in
-the build or without direct IO on the test file system.
+memory (`--gpuids`, then `--gpudirect`, then `--gpudirect` with `--iodepth`)
+with data verification: it skips without a GPU build or a GPU (the first one
+that `nvidia-smi` or `amd-smi` lists, or `ELBENCHO_TEST_GPU_ID`), and its two
+GPU-direct rounds skip without the file API in the build or without direct IO on
+the test file system. `tests_posix/asyncio-iouring.t` covers the io_uring engine
+and skips without liburing in the build or with io_uring disabled by the kernel.
 
 The S3 server used by the S3 tests is [libreFS](https://github.com/libreFS/libreFS),
 a community fork of the minio server, which was discontinued as open source. It
@@ -563,10 +565,12 @@ Rules to keep tests independent, fast and safe to run in parallel:
   what `--cpu` changes is the `CPU util %` row of the txt result file. Use
   `res_row_count` for those rows, which is also the only way to check the
   percentiles row of `--latpercent`.
-* An `--iodepth` above 1 switches from `pread`/`pwrite` to the libaio based IO
-  engine, which logs its operations as `aioread`/`aiowrite` in the operations
-  log. Counting those is how a test can tell that the engine really changed
-  instead of the option having been accepted and ignored.
+* An `--iodepth` above 1 switches from `pread`/`pwrite` to an asynchronous IO
+  engine, which logs its operations under its own names in the operations log:
+  `aioread`/`aiowrite` for libaio (the default), `uringread`/`uringwrite` for
+  io_uring (`--iouring`) and `cuFileBatchRead`/`hipFileBatchRead` (and `...Write`)
+  for the GPU-direct file API. Counting those is how a test can tell that the
+  engine really changed instead of the option having been accepted and ignored.
 * In file mode all given paths form one block space that the threads split
   between themselves. Random IO gives each thread a whole number of blocks and
   ignores the remainder, so the transferred amount is

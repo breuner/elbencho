@@ -300,6 +300,37 @@ ifneq ($(filter 1,$(CUFILE_SUPPORT) $(HIPFILE_SUPPORT)),)
  CXXFLAGS += -DGPUFILE_SUPPORT
 endif
 
+####### io_uring (liburing) Support #######
+
+# The io_uring async I/O engine ("--iouring"). Gets enabled when liburing development files are
+# found, unless LIBURING_SUPPORT is given explicitly. (The Cygwin and Darwin sections of the
+# Makefile set it to 0.)
+
+CXXFLAGS_LIBURING_SUPPORT   += -DLIBURING_SUPPORT
+LDFLAGS_LIBURING_SUPPORT    += -luring
+LIBURING_SUPPORT_DETECT_ARGS = $(CXXFLAGS_LIBURING_SUPPORT) $(LDFLAGS_LIBURING_SUPPORT)
+
+ifeq ($(LIBURING_SUPPORT),)
+ ifdef BUILD_VERBOSE
+  $(info [TEST_LIBURING] $(CXX) -o $(TEST_OBJ_FILE) $(TEST_C_FILE) $(LIBURING_SUPPORT_DETECT_ARGS) )
+ endif
+
+ LIBURING_SUPPORT_DETECTED = $(shell \
+    if $(CXX) -o $(TEST_OBJ_FILE) $(TEST_C_FILE) $(LIBURING_SUPPORT_DETECT_ARGS) 1>/dev/null 2>&1; \
+    then echo 1; \
+    else echo 0; \
+    fi)
+
+ LIBURING_SUPPORT := $(LIBURING_SUPPORT_DETECTED)
+endif
+
+ifeq ($(LIBURING_SUPPORT),1)
+ CXXFLAGS     += $(CXXFLAGS_LIBURING_SUPPORT)
+ LDFLAGS      += $(LDFLAGS_LIBURING_SUPPORT)
+endif
+
+###### End io_uring Support ##########
+
 ####### End vendor-neutral GPU defines #####
 
 clean-buildhelpers:

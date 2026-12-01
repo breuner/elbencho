@@ -15,6 +15,10 @@
 #include "modes/mpiio/MpiIoMode.h"
 #include "modes/netbench/NetBenchMode.h"
 #include "modes/s3/S3Mode.h"
+#include "toolkits/asyncio/AsyncIOCompletion.h"
+#include "toolkits/asyncio/IoUringEngine.h"
+#include "toolkits/asyncio/LibAioEngine.h"
+#include "toolkits/gpu/GpuFileBatchEngine.h"
 #include "toolkits/gpu/GpuFileHandleData.h"
 #include "toolkits/gpu/GpuRandGen.h"
 #include "toolkits/Journal.h"
@@ -26,10 +30,6 @@
 #include "toolkits/RateLimiterRWMixThreads.h"
 #include "toolkits/winio/WinIO.h"
 #include "Worker.h"
-
-#ifdef LIBAIO_SUPPORT
-	#include <libaio.h>
-#endif
 
 #ifdef HDFS_SUPPORT
 	#include <hdfs.h>
@@ -44,10 +44,6 @@
 
 // delaration for function typedefs below
 class LocalWorker;
-
-// io_prep_pwrite or io_prep_read from libaio
-typedef void (LocalWorker::*AIO_RW_PREPPER)(struct iocb* iocb, int fd, void* buf, size_t count,
-	long long offset);
 
 /**
  * {pread,pwrite}Wrapper (as in "man 2 pread") or gpuFile{Read,Write}Wrapper.
@@ -140,7 +136,6 @@ class LocalWorker : public Worker
 		RW_BLOCKSIZED funcRWBlockSized; // pointer to sync or async read/write
 		POSITIONAL_RW funcPositionalWrite; // pwrite, GpuFileTk::write for sync write
 		POSITIONAL_RW funcPositionalRead; // pread, GpuFileTk::read for sync read
-		AIO_RW_PREPPER funcAioRwPrepper; // io_prep_pwrite/io_prep_read for async read/write
 		BLOCK_MODIFIER funcPreWriteBlockModifier; // mod block buf before write (e.g. integrity chk)
 		BLOCK_MODIFIER funcPostReadBlockChecker; // check block buf post read (e.g. integrity check)
 		GPU_MEMCPY_RW funcPreWriteGpuMemcpy; // copy from GPU memory
@@ -165,6 +160,25 @@ class LocalWorker : public Worker
         std::vector<size_t> asyncFreeSlots; // stack of slots that have no I/O in flight
         std::vector<uint8_t> asyncIsReadVec; // per slot: was this a read? (spdk engine)
         std::vector<uint8_t> asyncIsRWMixReadVec; // per slot: count as rwmix read? (spdk engine)
+
+        // per in-flight I/O of asyncBlockSized(): written at submission, read at completion
+        struct AsyncSlot
+        {
+            int fd;
+            uint64_t offset;
+            size_t len;
+            std::chrono::steady_clock::time_point startT; // min() if the rate limiter had to wait
+            bool isRead;
+            bool isRWMixRead; // a read within a write phase, counted in the rwmix read stats
+        };
+
+        std::vector<AsyncSlot> asyncSlots; // one per slot (asyncBlockSized engines)
+
+        /* the engines of asyncBlockSized(). only the one that the run uses gets initialized in
+            initAsyncIOEngine(), all are uninitialized in cleanup(). */
+        LibAioEngine libAioEngine;
+        IoUringEngine ioUringEngine;
+        GpuFileBatchEngine gpuFileBatchEngine;
 
         // journaled data verification (see progArgs::isJournalingEnabled() / "--journaldir")
 
@@ -209,10 +223,9 @@ class LocalWorker : public Worker
         const JournalBlockIO* activeJournalIO{nullptr}; /* the slot of the I/O that the journal
             helpers below currently apply to. Set by journalBeginIO(), i.e. as soon as the journal
             has decided the I/O, and re-pointed at the completing slot before the post-read
-            processing in the async engines. This is how aioJournalPrepper() learns the read/write
-            decision and how preWriteJournalFillBuf()/postReadJournalVerifyBuf() reach their
-            journal and generations, without widening the AIO_RW_PREPPER/BLOCK_MODIFIER
-            signatures. */
+            processing in the async engines. This is how preWriteJournalFillBuf()/
+            postReadJournalVerifyBuf() reach their journal and generations, without widening the
+            BLOCK_MODIFIER signature. */
 
         int gpuID{-1}; // GPU ID for this worker, initialized in allocGPUIOBuffer
         GpuRandGen gpuRandGen; // for preWriteBufRandRefillGpu, initialized in allocGPUIOBuffer
@@ -221,16 +234,6 @@ class LocalWorker : public Worker
 		hdfsFS hdfsFSHandle{NULL}; // currently referenced hdfs instance
 		hdfsFile hdfsFileHandle{NULL}; // currently open file on hdfs
 #endif
-
-#ifdef LIBAIO_SUPPORT
-        struct
-        { // init in initLibAio()
-            io_context_t ioContext = {};
-            std::vector<struct iocb> iocbVec;
-            std::vector<struct iocb*> iocbPointerVec;
-            std::vector<std::chrono::steady_clock::time_point> ioStartTimeVec;
-        } libaioContext;
-#endif // LIBAIO_SUPPORT
 
 #ifdef SPDK_SUPPORT
         struct
@@ -241,8 +244,8 @@ class LocalWorker : public Worker
                 per-slot IoContexts for spdkAioBlockSized(), avoiding per-I/O allocation; can't be
                 a plain vector<IoContext> because IoContext contains a std::atomic and is thus
                 neither copyable nor movable */
-            std::vector<std::chrono::steady_clock::time_point> ioStartTimeVec; /* mirrors
-                libaioContext.ioStartTimeVec above, indexed the same way as ioContextVec */
+            std::vector<std::chrono::steady_clock::time_point> ioStartTimeVec; /* like
+                AsyncSlot::startT above, indexed the same way as ioContextVec */
             std::vector<SpdkNvmeClient::IoContext*> completedVec; /* for outCompleted argument of
                 SpdkNvmeClient::waitForCompletions() */
         } spdkContext;
@@ -261,8 +264,8 @@ class LocalWorker : public Worker
 		void preparePhase();
 		void finishPhase();
 
-        void initLibAio();
-        void uninitLibAio();
+        void initAsyncIOEngine();
+        void uninitAsyncIOEngines();
 		void initHDFS();
 		void uninitHDFS();
         void initSpdk();
@@ -286,7 +289,11 @@ class LocalWorker : public Worker
 		void prepareCustomTreePathStores();
 
 		int64_t rwBlockSized();
+        template <class ENGINE>
+        int64_t asyncBlockSized(ENGINE& engine);
 		int64_t aioBlockSized();
+        int64_t ioUringBlockSized();
+        int64_t gpuFileBatchBlockSized();
 #ifdef SPDK_SUPPORT
         int64_t spdkAioBlockSized();
 #endif // SPDK_SUPPORT
@@ -390,8 +397,25 @@ class LocalWorker : public Worker
             uint64_t currentOffset, size_t ioLen, JournalBlockIO::Intent intent);
         void journalCommitIO(size_t slotIdx);
         void journalReleaseIO(size_t slotIdx);
-        void aioJournalPrepper(struct iocb* iocb, int fd, void* buf, size_t count,
-            long long offset);
+
+        /**
+         * Waits for the in-flight I/Os of an async engine when the I/O loop is left early (error
+         * return, verification failure, interruption), because the loop's buffers and file
+         * handles must not go away while the engine is still using them. Used as a scope guard
+         * in asyncBlockSized(); no-op on the normal path, where nothing is in flight.
+         */
+        template <class ENGINE>
+        struct AsyncIODrainer
+        {
+            ENGINE& engine;
+
+            explicit AsyncIODrainer(ENGINE& engine) : engine(engine) {}
+
+            ~AsyncIODrainer()
+            {
+                asyncIODrain(engine, ASYNCIO_DRAIN_MAX_SEC);
+            }
+        };
 
         /**
          * Releases every journal guard this worker might still hold. Used as a scope guard around
@@ -412,10 +436,6 @@ class LocalWorker : public Worker
                 worker.journalNumGuardsHeld = 0;
             }
         };
-
-		void aioWritePrepper(struct iocb* iocb, int fd, void* buf, size_t count, long long offset);
-		void aioReadPrepper(struct iocb* iocb, int fd, void* buf, size_t count, long long offset);
-		void aioRWMixPrepper(struct iocb* iocb, int fd, void* buf, size_t count, long long offset);
 
         bool noOpRateLimiter(size_t rwSize,
             std::atomic_bool& isInterruptionRequested);
