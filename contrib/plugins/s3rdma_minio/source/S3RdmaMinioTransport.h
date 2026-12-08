@@ -7,6 +7,7 @@
 #include <memory>
 
 #include "modes/s3/S3Transport.h"
+#include "S3RdmaMinioPlugin.h"
 #include "S3RdmaTk.h"
 
 /**
@@ -25,6 +26,20 @@ class S3RdmaMinioTransport : public S3DefaultTransport
 
         bool isGpuDirect() const { return gpuDirect; }
 
+        /**
+         * "--gds" selects GPU-direct RDMA for S3 with this transport, but only when the plugin is
+         * active.
+         *
+         * @throw ProgException if a problem is found.
+         */
+        static void checkArgs(const ProgArgs& progArgs)
+        {
+            if(progArgs.getUseGpuFileApi() && (progArgs.getBenchMode() == BenchMode_S3) &&
+                !S3RdmaMinioPlugin::getInstance().isActive() )
+                throw ProgException("GPU-direct file API (cuFile/hipFile) cannot be used with S3 "
+                    "unless plugin s3rdma_minio is active.");
+        }
+
         PutObjectOutcome putObject(S3Client& client, PutObjectRequest& request, char* hostBuf,
             char* gpuBuf, size_t len, AtomicLiveOps& liveOps);
         UploadPartOutcome uploadPart(S3Client& client, UploadPartRequest& request, char* hostBuf,
@@ -34,7 +49,7 @@ class S3RdmaMinioTransport : public S3DefaultTransport
 
     private:
         bool active{false}; // plugin selected via "--plugins" for this run
-        bool gpuDirect{false}; // active and GPUs given: RDMA directly from/to the GPU buffers
+        bool gpuDirect{false}; // active, GPUs and "--gds": RDMA directly from/to GPU buffers
         SharedCuObjClient* rdmaClient{NULL}; // process-wide singleton, not owned
         std::unique_ptr<S3RdmaControlPlane> controlPlane; // per-worker signed control requests
         BufferVec registeredBufs; // buffers registered with cuObject, for deregistration

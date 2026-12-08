@@ -10,7 +10,7 @@
  * Plugin "s3rdma_minio": GPU-direct S3-over-RDMA via NVIDIA cuObject. Contributed by MinIO.
  *
  * Single-part object GET/PUT move their payload out-of-band over RDMA (directly to/from GPU
- * memory when "--gpuids" is given, otherwise host memory), while a body-less HTTP control
+ * memory with "--gpuids" and "--gds", otherwise host memory), while a body-less HTTP control
  * request carries the x-amz-rdma-* headers. The data path is S3RdmaMinioTransport.
  */
 class S3RdmaMinioPlugin : public Plugin

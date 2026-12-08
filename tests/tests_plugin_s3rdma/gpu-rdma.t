@@ -4,15 +4,14 @@
 #
 # Uploads objects from GPU buffers and downloads them into GPU buffers, with a
 # data integrity check (elbencho fills and verifies the GPU buffers through host
-# copies). With the s3rdma_minio plugin the RDMA transfers move the data directly
-# between the GPU memory and the server ("--gpuids"), as single-part objects and
-# as multipart upload with ranged download. With the s3rdma_cloudian plugin two
-# modes are covered: GPU data staged through host buffers, which are
-# what the RDMA transfers use ("--gpuids"), and GPU-direct through GPUDirect
-# Storage buffers ("--gds --gpuids"), each as multipart upload and ranged
-# download. All of this needs NVIDIA's cuObject library (the client shim handles
-# host memory only), a GPU, and for the GPU-direct modes a working GPUDirect RDMA
-# path between the GPU and the NIC. The buffers are small (a few MiB per thread),
+# copies). Two modes are covered: GPU data staged through host buffers, which are
+# what the RDMA transfers use ("--gpuids"), and GPU-direct transfers between the
+# GPU memory and the server ("--gds --gpuids"). With the s3rdma_minio plugin each
+# mode runs as single-part objects and as multipart upload with ranged download,
+# with the s3rdma_cloudian plugin as multipart upload and ranged download. All
+# of this needs NVIDIA's cuObject library (the client shim handles host memory
+# only), a GPU, and for the GPU-direct modes a working GPUDirect RDMA path
+# between the GPU and the NIC. The buffers are small (a few MiB per thread),
 # so that the GPU can be in use by other programs at the same time.
 
 source "$(dirname "$(readlink -f "$0")")/../lib/testlib.sh" || exit 1
@@ -27,7 +26,7 @@ EXPECTED_OBJECTS=$((NUM_THREADS * NUM_OBJECTS))
 require_s3rdma_gpu
 
 case "$S3RDMA_PLUGIN" in
-    s3rdma_minio) NUM_ROUNDTRIPS=2 ;;
+    s3rdma_minio) NUM_ROUNDTRIPS=4 ;;
     s3rdma_cloudian) NUM_ROUNDTRIPS=2 ;;
     *) tap_skip_all "no GPU memory test known for plugin \"$S3RDMA_PLUGIN\"" ;;
 esac
@@ -116,9 +115,11 @@ gpu_roundtrip()
 
 case "$S3RDMA_PLUGIN" in
     s3rdma_minio)
-        # directly from and to the GPU memory, single-part and multipart
-        gpu_roundtrip gpudirect $((4 * 1024 * 1024)) $((4 * 1024 * 1024))
-        gpu_roundtrip gpudirect-mpu $((8 * 1024 * 1024)) $((4 * 1024 * 1024))
+        # through host memory and directly from and to the GPU memory, single-part and multipart
+        gpu_roundtrip hoststaged $((4 * 1024 * 1024)) $((4 * 1024 * 1024))
+        gpu_roundtrip hoststaged-mpu $((8 * 1024 * 1024)) $((4 * 1024 * 1024))
+        gpu_roundtrip gpudirect $((4 * 1024 * 1024)) $((4 * 1024 * 1024)) --gds
+        gpu_roundtrip gpudirect-mpu $((8 * 1024 * 1024)) $((4 * 1024 * 1024)) --gds
         ;;
     s3rdma_cloudian)
         gpu_roundtrip hoststaged $((8 * 1024 * 1024)) $((4 * 1024 * 1024))
