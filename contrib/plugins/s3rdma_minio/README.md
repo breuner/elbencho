@@ -5,7 +5,7 @@ Contributed by Harshavardhana (MinIO) in
 
 This plugin performs S3 GET/PUT using NVIDIA's cuObject (`cuObjClient`) API, the object-storage
 counterpart of `--cufile` (GDS). The object payload moves out-of-band over RDMA
-(directly to/from GPU memory when `--gpuids` is given, otherwise host memory), while a small
+(directly to/from GPU memory with `--gpuids` and `--gds`, otherwise host memory), while a small
 body-less HTTP control request carries the `x-amz-rdma-*` protocol headers. It requires an
 RDMA-capable S3 endpoint that implements that protocol.
 
@@ -42,7 +42,8 @@ LD_LIBRARY_PATH=/path/to/cuobject/lib \
     --plugins s3rdma_minio --iodepth 1 -w -r -t 16 -s 8m -b 8m s3://mybucket
 ```
 
-Add `--gpuids <id>` for VRAM-direct transfers. The RDMA control request is pinned to HTTP/1.1, so
+With `--gpuids <id>`, the RDMA transfers use host memory and elbencho copies the data to/from the
+GPU. Add `--gds` as well for VRAM-direct transfers. The RDMA control request is pinned to HTTP/1.1, so
 the `x-amz-rdma-*` header exchange doesn't depend on HTTP/2 negotiation. In distributed mode, the
 service instances need to be built with the plugin as well.
 
@@ -81,7 +82,7 @@ With a single entry it transparently runs single-path.
   (`--s3chksumalgo`) are rejected while the plugin is active.
 * An RDMA decline or failure is a hard error; there is no automatic HTTP fallback.
 * The host needs RDMA-capable NICs (RoCEv2 or InfiniBand) and a sufficiently high locked-memory
-  limit (`memlock`). For VRAM-direct transfers (`--gpuids`), GPUDirect RDMA must be working between
+  limit (`memlock`). For VRAM-direct transfers (`--gds`), GPUDirect RDMA must be working between
   the GPU and NIC (e.g. PCIe ACS redirect disabled on the data-path bridges).
 * `libcufile` loads `libcufile_rdma.so` with `dlopen`, which does not consult the executable's
   rpath. Put the directory holding it on `LD_LIBRARY_PATH`, or RDMA registration fails with

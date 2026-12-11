@@ -9,8 +9,8 @@
 #include "workers/WorkerException.h"
 
 /**
- * Connect to the cuObject RDMA fabric and register the I/O buffers: the GPU buffers when GPUs are
- * given (GPU-direct), otherwise the host buffers.
+ * Connect to the cuObject RDMA fabric and register the I/O buffers: the GPU buffers with GPUs and
+ * "--gds" (GPU-direct), otherwise the host buffers, which LocalWorker copies to/from the GPUs.
  *
  * @throw WorkerException if the plugin is active but RDMA cannot be initialized.
  */
@@ -18,7 +18,7 @@ void S3RdmaMinioTransport::init(S3Client& client, const BufferVec& hostBufs,
     const BufferVec& gpuBufs, const ProgArgs& progArgs, size_t workerRank)
 {
     active = S3RdmaMinioPlugin::getInstance().isActive();
-    gpuDirect = active && !progArgs.getGPUIDsVec().empty();
+    gpuDirect = active && progArgs.getUseGpuFileApi() && !progArgs.getGPUIDsVec().empty();
 
     if(!active)
         return;
