@@ -250,9 +250,9 @@ no message has to wait inside the transport.
   it above the number of client threads per server endpoint. Each client stream also costs the
   server about 2 MiB of libfabric-internal receive buffers with the verbs provider
   (`FI_OFI_RXM_MSG_RX_SIZE` x `FI_OFI_RXM_BUFFER_SIZE`).
-* **File descriptors:** elbencho raises its soft open files limit to the hard limit. With
-  libfabric, the hard limit (`ulimit -Hn`) of a server has to cover threads x interfaces x 10
-  plus the limit's own baseline; the other engines need one or two descriptors per stream or
+* **File descriptors:** elbencho raises its soft open files limit to the hard limit at
+  startup. With libfabric, the hard limit (`ulimit -Hn`) of a server has to cover threads x
+  interfaces x 10 plus the limit's own baseline; the other engines need one or two descriptors per stream or
   endpoint (see the engines table).
 
 ### Build

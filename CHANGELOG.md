@@ -2,6 +2,9 @@
 
 ## v3.4.4 (work in progress)
 
+### General Changes
+* Open file descriptor limit now gets raised to the hard limit by default.
+
 ## v3.4.3 (Dec 09, 2026)
 
 ### New Features & Enhancements

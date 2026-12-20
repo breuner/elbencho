@@ -1,11 +1,14 @@
 // SPDX-FileCopyrightText: 2020-2025 Sven Breuner and elbencho contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
+#include <cstdint>
 #include <cstdlib>
 #include <exception>
+
 #include "Coordinator.h"
 #include "Logger.h"
 #include "toolkits/mpi/MpiLauncher.h"
+#include "toolkits/SystemTk.h"
 #include "ProgArgs.h"
 
 /**
@@ -18,6 +21,9 @@ int main(int argc, char** argv)
 
 	try
 	{
+        // (before anything opens files or sockets, e.g. the benchmark paths in ProgArgs)
+        uint64_t openFilesLimit = SystemTk::raiseOpenFilesLimit();
+
         MpiLauncher::init(argc, argv); // (no-op unless "--mpilaunch" or "--mpiio" is given)
 
 		ProgArgs progArgs(argc, argv);
@@ -62,6 +68,7 @@ int main(int argc, char** argv)
 			"rmdi: " << progArgs.getRunDeleteDirsPhase() << "; " <<
 			"lsobjp: " << progArgs.getS3Args().getRunListObjParallelPhase() << "; " <<
 			"starttime: " << progArgs.getStartTime() << "; " <<
+			"openFilesLimit: " << openFilesLimit << "; " <<
 			"waittime: " << waittimeSec << std::endl);
 
 		return Coordinator(progArgs).main();

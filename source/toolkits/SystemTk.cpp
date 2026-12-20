@@ -1,17 +1,23 @@
 // SPDX-FileCopyrightText: 2020-2026 Sven Breuner and elbencho contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
+#include <algorithm>
 #include <chrono>
+#include <climits>
+#include <cstdint>
 #include <cstdlib>
 #include <iomanip>
 #include <pwd.h>
 #include <sstream>
 #include <string>
 #include <sys/file.h>
+#include <sys/resource.h>
 #include <sys/types.h>
 #include <unistd.h>
 
 #include "SystemTk.h"
+
+#define SYSTEMTK_OPENFILES_MAX  1048576 // default cap for raiseOpenFilesLimit()
 
 /**
  * Get the current date in YYYMMDD format.
@@ -93,4 +99,50 @@ std::string SystemTk::getHostName()
     gethostname(hostname, sizeof(hostname) - 1);
 
     return hostname;
+}
+
+/**
+ * Raise the soft open files limit of this process to its hard limit, because some modes need
+ * many file descriptors (e.g. S3 with many threads and async I/O, netbench with libfabric) and
+ * the usual soft limit is only 1024 on Linux and 256 on macOS.
+ *
+ * The new limit is capped, because hard limits can be around 2^30 (e.g. in containers) and
+ * libraries might size tables by the limit. The undocumented env var ELB_OPENFILES_MAX overrides
+ * the cap (0 means no raise). Failure is not an error, the limit then stays as is.
+ *
+ * @return the soft limit after the call, 0 if it could not be queried.
+ */
+uint64_t SystemTk::raiseOpenFilesLimit()
+{
+    struct rlimit limit;
+
+    if(getrlimit(RLIMIT_NOFILE, &limit) )
+        return 0;
+
+    rlim_t maxLimit = SYSTEMTK_OPENFILES_MAX;
+
+    const char* maxLimitEnv = getenv("ELB_OPENFILES_MAX");
+    if(maxLimitEnv && *maxLimitEnv)
+    {
+        char* endPtr;
+        unsigned long long envVal = strtoull(maxLimitEnv, &endPtr, 10);
+
+        if(!*endPtr) // (ignore values that are not a plain number)
+            maxLimit = envVal;
+    }
+
+    rlim_t oldLimit = limit.rlim_cur;
+    rlim_t newLimit = std::min<rlim_t>(limit.rlim_max, maxLimit);
+
+#if defined(__APPLE__)
+    // macOS reports an unlimited hard limit, but rejects values above OPEN_MAX
+    newLimit = std::min<rlim_t>(newLimit, OPEN_MAX);
+#endif
+
+    if(oldLimit >= newLimit)
+        return oldLimit;
+
+    limit.rlim_cur = newLimit;
+
+    return setrlimit(RLIMIT_NOFILE, &limit) ? oldLimit : newLimit;
 }

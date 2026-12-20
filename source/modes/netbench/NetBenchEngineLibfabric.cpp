@@ -6,10 +6,8 @@
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
-#include <mutex>
 #include <netinet/in.h>
 #include <set>
-#include <sys/resource.h>
 
 #include "Logger.h"
 #include "modes/netbench/NetBenchEngineLibfabric.h"
@@ -35,25 +33,6 @@ namespace
             ")" + ( (-ret == EMFILE) ? ". Each libfabric endpoint needs about 10 file descriptors, "
             "so the open files limit (\"ulimit -n\") has to cover threads x interfaces x 10 on a "
             "server." : "");
-    }
-
-    /**
-     * Raise the soft open files limit to the hard limit, because each libfabric endpoint costs
-     * around 10 file descriptors (completion channels, event queues, listeners) and servers open
-     * one endpoint per thread and interface.
-     */
-    void raiseOpenFilesLimit()
-    {
-        struct rlimit limit;
-
-        if(getrlimit(RLIMIT_NOFILE, &limit) || (limit.rlim_cur >= limit.rlim_max) )
-            return;
-
-        limit.rlim_cur = limit.rlim_max;
-
-        if(setrlimit(RLIMIT_NOFILE, &limit) )
-            LOGGER(Log_DEBUG, "Raising the open files limit failed: " << strerror(errno) <<
-                std::endl);
     }
 
     unsigned tagBits(const struct fi_info* info)
@@ -112,9 +91,6 @@ namespace
 LibfabricEndpoint::LibfabricEndpoint(const NetBenchSelector& selector, unsigned short fixedPort,
     size_t slabSize) : NetBenchEndpoint(slabSize)
 {
-    static std::once_flag limitOnce;
-    std::call_once(limitOnce, raiseOpenFilesLimit);
-
     try
     {
         info = selectInfo(selector);

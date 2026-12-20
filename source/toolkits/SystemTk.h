@@ -4,6 +4,7 @@
 #ifndef TOOLKITS_SYSTEMTK_H_
 #define TOOLKITS_SYSTEMTK_H_
 
+#include <cstdint>
 #include <string>
 
 /**
@@ -15,6 +16,7 @@ class SystemTk
         static std::string getCurrentDateYYYYMMDD();
         static std::string getHostName();
 		static std::string getUsername();
+        static uint64_t raiseOpenFilesLimit();
 
 	private:
 		SystemTk() {}
