@@ -2915,7 +2915,7 @@ ssize_t LocalWorker::pwriteRWMixWrapper(size_t fileHandleIdx, void* buf, size_t 
 }
 
 /**
- * Wrapper for positional sync read via the GPU-direct file API (cuFile/hipFile).
+ * Wrapper for positional sync read via the GPU-direct file API (cuFile/hipFile/suFile).
  *
  * @fileHandleIdx index into fileHandles.gpuFileHandleDataPtrVec.
  * @buf ignored, using gpuIOBufVec[0] instead.
@@ -2934,7 +2934,7 @@ ssize_t LocalWorker::gpuFileReadWrapper(size_t fileHandleIdx, void* buf, size_t 
 }
 
 /**
- * Wrapper for positional sync write via the GPU-direct file API (cuFile/hipFile).
+ * Wrapper for positional sync write via the GPU-direct file API (cuFile/hipFile/suFile).
  *
  * @fileHandleIdx index into fileHandles.gpuFileHandleDataPtrVec.
  * @buf ignored, using gpuIOBufVec[0] instead.

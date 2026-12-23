@@ -48,7 +48,7 @@ class S3DefaultTransport
         /**
          * A transport that moves the object data directly from/to the GPU buffers returns true
          * here (valid after init() ), so that LocalWorker skips the host<->GPU copies like it does
-         * for cuFile and only copies for data verification.
+         * for cuFile/hipFile/suFile and only copies for data verification.
          */
         bool isGpuDirect() const { return false; }
 
@@ -60,7 +60,8 @@ class S3DefaultTransport
         static void checkArgs(const ProgArgs& progArgs)
         {
             if(progArgs.getUseGpuFileApi() && (progArgs.getBenchMode() == BenchMode_S3) )
-                throw ProgException("GPU-direct file API (cuFile/hipFile) cannot be used with S3");
+                throw ProgException("GPU-direct file API (cuFile/hipFile/suFile) cannot be used "
+                    "with S3");
         }
 
         PutObjectOutcome putObject(S3Client& client, PutObjectRequest& request, char* hostBuf,

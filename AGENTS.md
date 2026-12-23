@@ -7,7 +7,7 @@ follow, and what a pull request on GitHub must contain. Read it before changing 
 ## What this is
 
 elbencho is a distributed storage benchmark tool (C++17) for files, objects (S3) & block devices,
-with optional GPU (Nvidia CUDA/GDS or AMD HIP/hipFile) support. It replaces tools like fio/mdtest/ior with a single unified
+with optional GPU (Nvidia CUDA/GDS, AMD HIP/hipFile or Biren SUPA/suFile) support. It replaces tools like fio/mdtest/ior with a single unified
 benchmark that can run locally or across many hosts in a coordinator/service topology.
 
 ## Build
@@ -29,6 +29,9 @@ Optional build-time features are enabled via `make <FEATURE>=1 ...`, e.g.:
   from `/opt/rocm*`, can be forced 0/1. One GPU vendor per executable: CUDA wins when both toolkits are
   found unless `HIP_SUPPORT=1` is given. The core only tests the derived `GPU_SUPPORT` /
   `GPUFILE_SUPPORT` defines; the vendor APIs are wrapped in `source/toolkits/gpu/`.
+- `SUPA_SUPPORT` / `SUFILE_SUPPORT` — Biren SUPA runtime (with surand) and the suFile API, auto-detected
+  from `SUPA_PATH`/`BIREN_HOME` (or `/usr/local/supa*`, `/usr/local/sufile*`), can be forced 0/1.
+  CUDA and HIP win when found unless `SUPA_SUPPORT=1` is given; `SUFILE_SUPPORT` depends on SUPA.
 - `HDFS_SUPPORT=1` — Hadoop HDFS support (requires `HADOOP_HOME`/`JAVA_HOME`).
 - `MPI_SUPPORT=1` — the MPI launch (`--mpilaunch`: rank 0 coordinator, other ranks services, any mode) and
   the MPI-IO benchmark mode (`--mpiio`, `--mpicoll`); compiles and links through the MPI compiler wrapper
@@ -207,7 +210,8 @@ block devices via SPDK (`toolkits/spdk/`: `SpdkBdevManager`, `SpdkNvmeClient`, `
 [docs/spdk.md](docs/spdk.md) for the underlying design). GPU-memory I/O is
 integrated at the `LocalWorker` level through the vendor-neutral GPU toolkit in `toolkits/gpu/`
 (`GpuTk` for the runtime, `GpuFileTk` + `GpuFileHandleData` for the GPU-direct file API, `GpuRandGen`
-for on-GPU random data), which maps to CUDA/cuFile/curand or HIP/hipFile/hipRAND at compile time.
+for on-GPU random data), which maps to CUDA/cuFile/curand, HIP/hipFile/hipRAND or
+SUPA/suFile/surand at compile time.
 
 **Supporting toolkits** (`source/toolkits/`): `net/` (raw socket helpers used before/alongside the HTTP
 service), `offsetgen/` (I/O offset/access-pattern generators for sequential vs. random coverage),

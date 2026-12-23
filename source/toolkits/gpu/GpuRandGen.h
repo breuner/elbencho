@@ -10,7 +10,7 @@
 
 #include "toolkits/gpu/GpuTk.h"
 
-/* curand and hipRAND differ only in their prefix, see GpuTk.h for the same approach. */
+/* curand, hipRAND and surand differ only in their prefix, see GpuTk.h for the same approach. */
 #if defined(CUDA_SUPPORT)
     #include <curand.h>
     #define GPURAND(name)       curand##name
@@ -19,11 +19,15 @@
     #include <hiprand/hiprand.h>
     #define GPURAND(name)       hiprand##name
     #define GPURAND_CONST(name) HIPRAND_##name
+#elif defined(SUPA_SUPPORT)
+    #include <surand.h>
+    #define GPURAND(name)       surand##name
+    #define GPURAND_CONST(name) SURAND_##name
 #endif
 
 /**
- * Per-thread random number generator that fills GPU memory directly on the GPU (curand or
- * hipRAND, selected at compile time). Call init() on the GPU selected via GpuTk::setDevice().
+ * Per-thread random number generator that fills GPU memory directly on the GPU (curand, hipRAND
+ * or surand, selected at compile time). Call init() on the GPU selected via GpuTk::setDevice().
  *
  * The generator works on its own stream, so threads sharing a GPU don't wait for each other. The
  * generate kernel runs asynchronously: a synchronous memcpy on the default stream is ordered

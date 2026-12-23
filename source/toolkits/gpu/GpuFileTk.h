@@ -11,9 +11,9 @@
 #include "toolkits/gpu/GpuFileHandleData.h"
 
 /**
- * Vendor-neutral wrappers for the GPU-direct file API (cuFile or hipFile, selected at compile
- * time), see GpuFileHandleData.h for the vendor selection. read() and write() are the plain vendor
- * calls for the I/O path; the other wrappers are for phase setup and teardown.
+ * Vendor-neutral wrappers for the GPU-direct file API (cuFile, hipFile or suFile, selected at
+ * compile time), see GpuFileHandleData.h for the vendor selection. read() and write() are the
+ * plain vendor calls for the I/O path; the other wrappers are for phase setup and teardown.
  */
 class GpuFileTk
 {

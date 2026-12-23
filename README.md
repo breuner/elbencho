@@ -140,7 +140,7 @@ In case of questions, comments, if something is missing to make elbencho more us
 
 #### GPU Support
 
-Elbencho supports direct NVIDIA & AMD GPU memory access (aka "GDS" or "direct-to-GPU I/O"). GPU support automatically gets enabled during the build process on systems which have the development files for either CUDA (`cuFile`) or HIP (`hipFile`) installed. Alternatively, it can also be forced through Makefile options (`CUFILE_SUPPORT=1` xor `HIPFILE_SUPPORT=1`). See options `--gpuids` and `--gpudirect` in `elbencho --help-all`.
+Elbencho supports direct NVIDIA, AMD & Biren GPU memory access (aka "GDS" or "direct-to-GPU I/O"). GPU support automatically gets enabled during the build process on systems which have the development files for CUDA (`cuFile`), HIP (`hipFile`) or Biren SUPA (`suFile`) installed. Alternatively, it can also be forced through Makefile options (`CUFILE_SUPPORT=1` xor `HIPFILE_SUPPORT=1` xor `SUFILE_SUPPORT=1`). See options `--gpuids` and `--gpudirect` in `elbencho --help-all`.
 
 #### S3 Object Storage Support
 

@@ -10,17 +10,21 @@
 
 #include "Common.h"
 
-#if defined(CUFILE_SUPPORT) && defined(HIPFILE_SUPPORT)
-    #error "CUFILE_SUPPORT and HIPFILE_SUPPORT are mutually exclusive (one GPU vendor per executable)"
+#if (defined(CUFILE_SUPPORT) + defined(HIPFILE_SUPPORT) + defined(SUFILE_SUPPORT)) > 1
+    #error "CUFILE_SUPPORT, HIPFILE_SUPPORT and SUFILE_SUPPORT are mutually exclusive " \
+           "(one GPU vendor per executable)"
 #endif
 
-#if (defined(CUFILE_SUPPORT) || defined(HIPFILE_SUPPORT) ) && !defined(GPUFILE_SUPPORT)
-    #error "GPUFILE_SUPPORT has to be defined together with CUFILE_SUPPORT or HIPFILE_SUPPORT"
+#if (defined(CUFILE_SUPPORT) || defined(HIPFILE_SUPPORT) || defined(SUFILE_SUPPORT) ) && \
+    !defined(GPUFILE_SUPPORT)
+    #error "GPUFILE_SUPPORT has to be defined together with CUFILE_SUPPORT, HIPFILE_SUPPORT " \
+           "or SUFILE_SUPPORT"
 #endif
 
-/* cuFile (NVIDIA GPUDirect Storage) and hipFile (AMD) are the same API with a different prefix,
-   so the functions are selected by the prefix macro and only the few differently named types and
-   constants get a vendor-neutral alias here. Used by GpuFileHandleData and GpuFileTk. */
+/* cuFile (NVIDIA GPUDirect Storage), hipFile (AMD) and suFile (Biren) are the same API with a
+   different prefix, so the functions are selected by the prefix macro and only the few
+   differently named types and constants get a vendor-neutral alias here. Used by
+   GpuFileHandleData and GpuFileTk. */
 #if defined(CUFILE_SUPPORT)
     #include <cufile.h>
     #define GPUFILE_API_NAME        "cuFile"
@@ -65,12 +69,34 @@
     typedef hipFileBatchHandle_t GpuFileBatchHandle_t;
     typedef hipFileIOParams_t    GpuFileIOParams_t;
     typedef hipFileIOEvents_t    GpuFileIOEvents_t;
+#elif defined(SUFILE_SUPPORT)
+    #include <sufile.h>
+    #define GPUFILE_API_NAME        "suFile"
+    #define GPUFILE(name)           suFile##name
+    #define GPUFILE_SUCCESS         SU_FILE_SUCCESS
+    #define GPUFILE_HANDLE_TYPE_FD  SU_FILE_HANDLE_TYPE_OPAQUE_FD
+    #define GPUFILE_ERRSTR(err)     SUFILE_ERRSTR(err)
+    typedef SUfileError_t  GpuFileError_t;
+    typedef SUfileDescr_t  GpuFileDescr_t;
+    typedef SUfileHandle_t GpuFileHandle_t;
+    // batch API (GpuFileBatchEngine)
+    #define GPUFILE_BATCH_MODE          SUFILE_BATCH
+    #define GPUFILE_BATCH_OP_READ       SUFILE_READ
+    #define GPUFILE_BATCH_OP_WRITE      SUFILE_WRITE
+    #define GPUFILE_STATUS_COMPLETE     SUFILE_COMPLETE
+    #define GPUFILE_STATUS_FAILED       SUFILE_FAILED
+    #define GPUFILE_STATUS_CANCELED     SUFILE_CANCELED
+    #define GPUFILE_STATUS_TIMEOUT      SUFILE_TIMEOUT
+    #define GPUFILE_STATUS_INVALID      SUFILE_INVALID
+    typedef SUfileBatchHandle_t GpuFileBatchHandle_t;
+    typedef SUfileIOParams_t    GpuFileIOParams_t;
+    typedef SUfileIOEvents_t    GpuFileIOEvents_t;
 #else
-    #define GPUFILE_API_NAME        "cuFile/hipFile"
+    #define GPUFILE_API_NAME        "cuFile/hipFile/suFile"
 #endif
 
 #define GPUFILE_NOT_BUILT_MSG   "GPU-direct file API requested, but this executable was built " \
-                                "without cuFile/hipFile support."
+                                "without cuFile/hipFile/suFile support."
 
 #define GPUFILE_OP_BASE_ERR     5000 // API error codes are above this, smaller ones are errnos
 #define GPUFILE_BATCH_MAX_DEPTH 128 // max entries of a batch handle (hipFile; cuFile's default)
@@ -78,7 +104,7 @@
 
 
 /**
- * Per-file handle for the GPU-direct file API (cuFile or hipFile).
+ * Per-file handle for the GPU-direct file API (cuFile, hipFile or suFile).
  */
 struct GpuFileHandleData
 {
