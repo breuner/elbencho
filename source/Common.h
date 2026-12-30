@@ -272,6 +272,7 @@ typedef std::vector<BenchPathInfo> BenchPathInfoVec;
 #define XFER_STATS_NUMWORKERSDONE				"NumWorkersDone"
 #define XFER_STATS_NUMWORKERSDONEWITHERR		"NumWorkersDoneWithError"
 #define XFER_STATS_TRIGGERSTONEWALL				"TriggerStoneWall"
+#define XFER_STATS_RAMPSETTLED					"RampSettled"
 #define XFER_STATS_NUMENTRIESDONE 				"NumEntriesDone"
 #define XFER_STATS_NUMBYTESDONE 				"NumBytesDone"
 #define XFER_STATS_NUMIOPSDONE 					"NumIOPSDone"

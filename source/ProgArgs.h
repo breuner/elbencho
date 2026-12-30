@@ -416,7 +416,7 @@ class ProgArgs
         std::string pluginsStr; // comma-separated names of plugins to activate
         StringVec pluginsVec; // pluginsStr broken down into individual names
         bool quitServices; // send quit (via interrupt msg) to given hosts to exit service
-        size_t rampSecs; // warm-up secs at start of read/write phases, after which stats get reset
+        size_t rampSecs;
         uint64_t randomAmount; // random bytes to read/write per file (when randomOffsets is used)
         std::string randomAmountOrigStr; // original randomAmount str from user with unit
         std::string randOffsetAlgo; // rand algo for random offsets

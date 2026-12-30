@@ -277,8 +277,8 @@ void LiveStats::printSingleLineLiveStatsLine(LiveResults& liveResults)
 	stream <<
 		UnitTk::elapsedSecToHumanStr(elapsedSec.count() );
 
-	if(workersSharedData.isWarmingUp() )
-		stream << " " LIVESTATS_WARMUP_MARKER;
+    if(!statistics.isRampSettled() )
+        stream << " " LIVESTATS_WARMUP_MARKER;
 
 	std::string lineStr(stream.str() );
 
@@ -907,7 +907,7 @@ void LiveStats::printFullScreenLiveStatsGlobalInfo(const LiveResults& liveResult
     if(timeLimitSecs)
         elapsedTimeStr += " / " + UnitTk::elapsedSecToHumanStr(timeLimitSecs);
 
-    if(workersSharedData.isWarmingUp() )
+    if(!statistics.isRampSettled() )
         elapsedTimeStr += " " LIVESTATS_WARMUP_MARKER;
 
     VEC2D_SET_AUTOGROW(outHeaderStatsTxtTable, rowIdx, colIdx++, FULLSCREEN_HEADER_TITLE_PHASE);
@@ -1270,12 +1270,7 @@ void LiveStats::updateLiveStatsLiveOps(LiveResults& liveResults, size_t elapsedM
             "Backtrace: \n" + backtraceStr);
     }
 
-    /* "--ramp": an interval only belongs to the measured window if all workers had already
-        dropped their warm-up statistics when the interval started, because the counters that the
-        diff below is based on would otherwise still contain warm-up data. (Sampled before those
-        counters are read: a worker that drops its stats in between then only makes the *next*
-        interval the first measured one, instead of marking an interval as measured whose diff
-        baseline still refers to the warm-up period.) */
+    // sampled before the counters: an interval is measured only if settled at its start
     liveResults.isMeasuredInterval = isRampSettledAtLastRefresh;
     isRampSettledAtLastRefresh = statistics.isRampSettled();
 
@@ -1321,7 +1316,7 @@ void LiveStats::updateLiveStatsLiveOps(LiveResults& liveResults, size_t elapsedM
     {
         std::chrono::milliseconds phaseElapsedMS =
             std::chrono::duration_cast<std::chrono::milliseconds>(
-                std::chrono::steady_clock::now() - workersSharedData.getMeasurementStartT() );
+                std::chrono::steady_clock::now() - workersSharedData.phaseStartT);
 
         samples.push_back( { (uint64_t)phaseElapsedMS.count(),
             liveResults.liveOpsPerSec, liveResults.liveOpsPerSecReadMix } );
@@ -1468,11 +1463,8 @@ void LiveStats::prepLiveCSVFile()
  */
 void LiveStats::printLiveStatsCSV(const LiveResults& liveResults)
 {
-	if(liveCSVFileFD == -1)
-		return; // output file not open => nothing to do
-
-	if(!liveResults.isMeasuredInterval)
-		return;
+	if( (liveCSVFileFD == -1) || !liveResults.isMeasuredInterval)
+		return; // output file not open or warm-up interval
 
     auto now = std::chrono::system_clock::now();
     time_t time = std::chrono::system_clock::to_time_t(now);
@@ -1489,7 +1481,7 @@ void LiveStats::printLiveStatsCSV(const LiveResults& liveResults)
 
 	std::chrono::milliseconds elapsedMS =
 				std::chrono::duration_cast<std::chrono::milliseconds>
-				(std::chrono::steady_clock::now() - workersSharedData.getMeasurementStartT() );
+				(std::chrono::steady_clock::now() - workersSharedData.phaseStartT);
 
     // (the column values "Write"/"Read" are part of the file format, so they stay for all modes)
     const ResultTerms terms = ResultTerms::forPhase(progArgs,

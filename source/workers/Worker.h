@@ -46,10 +46,9 @@ class Worker
 		UInt64Vec elapsedUSecVec; /* Microsecs. Only valid when phase completed successfully. For
 			LocalWorker: finish of only thread; for RemoteWorker: finish of each worker on host */
 		std::atomic_bool isInterruptionRequested{false}; // set true to request self-termination
-		std::atomic_bool rampResetPending{false}; /* set by ramp timer; worker drops its "--ramp"
-			warm-up stats at its next safe point (see checkInterruptionRequest() ) */
-		std::atomic_bool isRampDone{false};
-		std::chrono::steady_clock::time_point rampEndT; // only valid if isRampDone
+        std::atomic_bool rampResetPending{false}; // set by ramp timer, applied at next safe point
+        std::atomic_bool isRampDone{false}; // set when warm-up stats were dropped
+        std::chrono::steady_clock::time_point rampEndT; // only valid if isRampDone
 		AtomicLiveOps atomicLiveOps; // done in current phase
 		AtomicLiveOps atomicLiveOpsReadMix; // done in current phase
 		AtomicLiveOps oldAtomicLiveOps; // copy of old atomicLiveOps for diff stats
@@ -73,28 +72,25 @@ class Worker
 		void waitForNextPhase(const buuids::uuid& oldBenchID);
 		void checkInterruptionRequest();
 		void checkInterruptionRequest(std::function<void()> func);
-		void applyRampStatsReset();
+        void applyRampStatsReset();
 		void applyNumaAndCoreBinding();
 
-		void checkRampStatsReset()
-		{
-			IF_UNLIKELY(rampResetPending)
-				applyRampStatsReset();
-		}
+        // called from checkInterruptionRequest(), the common safe point of all I/O loops
+        void checkRampStatsReset()
+        {
+            IF_UNLIKELY(rampResetPending)
+                applyRampStatsReset();
+        }
 
-		/**
-		 * Difference between a counter and its value at the previous call, also updating the
-		 * latter. Saturates at 0, because a "--ramp" stats reset can make the current value
-		 * smaller than the previous one.
-		 */
-		static uint64_t getAndResetDiffCounter(const std::atomic_uint_fast64_t& current,
-			std::atomic_uint_fast64_t& old)
-		{
-			const uint64_t currentVal = current;
-			const uint64_t oldVal = old.exchange(currentVal);
+        // saturates at 0, because a "--ramp" stats reset can make current smaller than old
+        static uint64_t getAndResetDiffCounter(const std::atomic_uint_fast64_t& current,
+            std::atomic_uint_fast64_t& old)
+        {
+            const uint64_t currentVal = current;
+            const uint64_t oldVal = old.exchange(currentVal);
 
-			return (currentVal > oldVal) ? (currentVal - oldVal) : 0;
-		}
+            return (currentVal > oldVal) ? (currentVal - oldVal) : 0;
+        }
 
 	// inliners
 	public:
@@ -115,22 +111,21 @@ class Worker
         const LiveWorkerStats& getLiveStats() const
             { return liveStats; }
 
-		void requestRampStatsReset()
-		{
-			rampResetPending = true;
-		}
+        void requestRampStatsReset()
+        {
+            rampResetPending = true;
+        }
 
-		bool getIsRampDone() const
-			{ return isRampDone; }
-		bool getPhaseFinished() const
-			{ return phaseFinished; }
+        // a worker that got no work in this phase has nothing to reset
+        bool isRampSettled() const
+            { return !workersSharedData->isRampActive || isRampDone || !workerGotPhaseWork; }
 
 		virtual void resetStats()
 		{
 			phaseFinished = false;
 			workerGotPhaseWork = true;
-			rampResetPending = false;
-			isRampDone = false;
+            rampResetPending = false;
+            isRampDone = false;
 
 			elapsedUSecVec.resize(0);
 			atomicLiveOps.setToZero();
@@ -223,19 +218,19 @@ class Worker
 		 */
 		void getAndResetDiffStats(LiveOps& outLiveOpsDiff, LiveOps& outLiveOpsReadMixDiff)
 		{
-			outLiveOpsDiff.numEntriesDone = getAndResetDiffCounter(
-				atomicLiveOps.numEntriesDone, oldAtomicLiveOps.numEntriesDone);
-			outLiveOpsDiff.numBytesDone = getAndResetDiffCounter(
-				atomicLiveOps.numBytesDone, oldAtomicLiveOps.numBytesDone);
-			outLiveOpsDiff.numIOPSDone = getAndResetDiffCounter(
-				atomicLiveOps.numIOPSDone, oldAtomicLiveOps.numIOPSDone);
+            outLiveOpsDiff.numEntriesDone = getAndResetDiffCounter(
+                atomicLiveOps.numEntriesDone, oldAtomicLiveOps.numEntriesDone);
+            outLiveOpsDiff.numBytesDone = getAndResetDiffCounter(
+                atomicLiveOps.numBytesDone, oldAtomicLiveOps.numBytesDone);
+            outLiveOpsDiff.numIOPSDone = getAndResetDiffCounter(
+                atomicLiveOps.numIOPSDone, oldAtomicLiveOps.numIOPSDone);
 
-			outLiveOpsReadMixDiff.numEntriesDone = getAndResetDiffCounter(
-				atomicLiveOpsReadMix.numEntriesDone, oldAtomicLiveOpsReadMix.numEntriesDone);
-			outLiveOpsReadMixDiff.numBytesDone = getAndResetDiffCounter(
-				atomicLiveOpsReadMix.numBytesDone, oldAtomicLiveOpsReadMix.numBytesDone);
-			outLiveOpsReadMixDiff.numIOPSDone = getAndResetDiffCounter(
-				atomicLiveOpsReadMix.numIOPSDone, oldAtomicLiveOpsReadMix.numIOPSDone);
+            outLiveOpsReadMixDiff.numEntriesDone = getAndResetDiffCounter(
+                atomicLiveOpsReadMix.numEntriesDone, oldAtomicLiveOpsReadMix.numEntriesDone);
+            outLiveOpsReadMixDiff.numBytesDone = getAndResetDiffCounter(
+                atomicLiveOpsReadMix.numBytesDone, oldAtomicLiveOpsReadMix.numBytesDone);
+            outLiveOpsReadMixDiff.numIOPSDone = getAndResetDiffCounter(
+                atomicLiveOpsReadMix.numIOPSDone, oldAtomicLiveOpsReadMix.numIOPSDone);
 		}
 
 		/**
