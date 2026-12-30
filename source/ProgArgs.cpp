@@ -56,6 +56,8 @@
 #define CPUCORES_ALL_ARG            "all" // shortcut for user to select all cpu cores
 #define GPUIDS_ALL_ARG              "all" // shortcut for user to select all gpus
 
+#define RAMPSECS_MAX                (365 * 24 * 60 * 60UL)
+
 #define TREESCAN_OUTFILE_DEFAULT    (ELBENCHO_VAR_TMP + "/" + EXE_NAME "_" + \
                                     SystemTk::getUsername() + "_" + "treescan.txt")
 
@@ -1318,6 +1320,11 @@ void ProgArgs::checkArgs()
 
 	if(!iterations)
 		throw ProgException("Number of iterations may not be zero.");
+
+    // a negative value wraps around and would overflow the timer deadline
+    if(rampSecs > RAMPSECS_MAX)
+        throw ProgException("\"--" ARG_RAMPSECS_LONG "\" may not be negative or larger than " +
+            std::to_string(RAMPSECS_MAX) + " seconds (one year).");
 
     if(rampSecs && timeLimitSecs && (rampSecs >= timeLimitSecs) )
         throw ProgException("\"--" ARG_RAMPSECS_LONG "\" has to be smaller than \"--"

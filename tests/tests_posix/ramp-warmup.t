@@ -22,7 +22,7 @@ TIMING_SLACK_MS=2000
 LIVE_INTERVAL_MS=500
 
 test_init
-tap_plan 28
+tap_plan 34
 
 DATA_DIR="$TEST_DIR/data"
 mkdir -p "$DATA_DIR"
@@ -35,6 +35,20 @@ RAMP_LIVECSV="$TEST_DIR/ramp-live.csv"
 run_elbencho ramp-equals-timelimit \
     -w -t 1 -N 1 -s $FILE_SIZE --timelimit $TIME_LIMIT --ramp $TIME_LIMIT "$DATA_DIR"
 assert_nok $? "a warm-up time that is not shorter than the time limit is rejected"
+
+run_elbencho ramp-above-timelimit \
+    -w -t 1 -N 1 -s $FILE_SIZE --timelimit $TIME_LIMIT --ramp $(( TIME_LIMIT + 1 )) "$DATA_DIR"
+assert_nok $? "a warm-up time above the time limit is rejected"
+assert_match "$(cat "$ELB_OUT")" '"--ramp" has to be smaller than "--timelimit"' \
+    "the rejected run explains that the warm-up time exceeds the time limit"
+
+for INVALID_RAMP in -1 99999999999; do
+    run_elbencho "ramp-invalid-$INVALID_RAMP" \
+        -w -t 1 -s $FILE_SIZE -b $BLOCK_SIZE --ramp "$INVALID_RAMP" "$TEST_DIR/invalidramp"
+    assert_nok $? "an invalid warm-up time of $INVALID_RAMP is rejected"
+    assert_match "$(cat "$ELB_OUT")" '"--ramp" may not be negative or larger than' \
+        "the rejected run explains that $INVALID_RAMP is no valid warm-up time"
+done
 
 ################## Dataset for the timed runs ##################
 

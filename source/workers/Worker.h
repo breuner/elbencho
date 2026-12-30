@@ -240,6 +240,10 @@ class Worker
 		{
 			stoneWallTriggered = true;
 
+            // unsettled counters hold warm-up data, so keep the zeros from resetStats()
+            if(!isRampSettled() )
+                return;
+
 			atomicLiveOps.getAsLiveOps(stoneWallOps);
 			atomicLiveOpsReadMix.getAsLiveOps(stoneWallOpsReadMix);
 		}

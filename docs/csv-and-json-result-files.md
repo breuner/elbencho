@@ -26,7 +26,7 @@ As mentioned in the [main README file](README.md), elbencho presents two result 
 * `shared paths` - 1 if the paths were shared by all hosts (the default), else 0 (see `--nosvcshare`)
 * `truncate` - 1 if files were truncated before writing (see `--trunc`), else 0 (the default)
 * `operation` - file operation being performed (READ, WRITE, etc)
-* `time ms [first]` & `[last]` - time in milliseconds since the test started and the first and last thread finished
+* `time ms [first]` & `[last]` - time in milliseconds since the test started and the first and last thread finished; with `--ramp`, since the end of the warm-up period
 * `CPU% [first]` & `[last]` - CPU percentage of the run as seen by the first and last thread finished
 * Operation results
   * `entries/s [first]` & `[last]` - number of entries per second for the first and last thread finished
@@ -79,7 +79,7 @@ The json result file (`--jsonfile`) is in json-lines format: every benchmark pha
 * `command` - elbencho command line used (without the S3 secret key)
 
 ## `first_done` and `last_done` fields
-* `elapsed_time_ms` - time in milliseconds from the start of the phase until the first or last thread finished
+* `elapsed_time_ms` - time in milliseconds from the start of the phase until the first or last thread finished; with `--ramp`, from the end of the warm-up period
 * `entries/s` - number of entries (files or directories) per second
 * `iops` - number of IO operations per second
 * `bytes/s` - throughput in bytes per second
@@ -115,6 +115,8 @@ Example (reformatted to multiple lines; a real file has one phase per line):
 # Live Statistics CSV File
 
 The live statistics csv file (`--livecsv`) gets one row per live statistics interval (`--liveint`) with the totals of all worker threads (standalone mode) or all service instances (distributed mode). With `--livecsvex`, each interval additionally gets one row per worker thread or per service instance. In a read/write mix (`--rwmixpct`, `--rwmixthr`) and in netbench mode, every one of these rows is written twice, once for the write (send) counters and once for the read (receive) counters. The file is appended, so one file can collect the rows of several runs; the header line is only written to an empty file. The special file name `stdout` writes the rows to the console. Every row ends with a trailing comma.
+
+With `--ramp`, intervals that still hold warm-up data are not written, so the first row of a phase ends after the warm-up period. `RuntimeMS` stays relative to the start of the phase, while the cumulative columns (`DoneBytes`, `DoneIOs`, `Entries`) restart from 0 at the end of the warm-up period.
 
 ## Fields
 * `ISO Date` - timestamp when the row was written
