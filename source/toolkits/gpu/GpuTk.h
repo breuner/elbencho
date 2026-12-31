@@ -9,16 +9,19 @@
 
 #include "Common.h"
 
-#if defined(CUDA_SUPPORT) && defined(HIP_SUPPORT)
-    #error "CUDA_SUPPORT and HIP_SUPPORT are mutually exclusive (one GPU vendor per executable)"
+#if (defined(CUDA_SUPPORT) + defined(HIP_SUPPORT) + defined(SUPA_SUPPORT)) > 1
+    #error "CUDA_SUPPORT, HIP_SUPPORT and SUPA_SUPPORT are mutually exclusive " \
+           "(one GPU vendor per executable)"
 #endif
 
-#if (defined(CUDA_SUPPORT) || defined(HIP_SUPPORT) ) && !defined(GPU_SUPPORT)
-    #error "GPU_SUPPORT has to be defined together with CUDA_SUPPORT or HIP_SUPPORT"
+#if (defined(CUDA_SUPPORT) || defined(HIP_SUPPORT) || defined(SUPA_SUPPORT) ) && \
+    !defined(GPU_SUPPORT)
+    #error "GPU_SUPPORT has to be defined together with CUDA_SUPPORT, HIP_SUPPORT " \
+           "or SUPA_SUPPORT"
 #endif
 
-/* The CUDA and HIP runtime APIs differ only in their prefix (cudaMalloc/hipMalloc, ...), so the
-   vendor is selected by this prefix macro and every wrapper below has a single body. */
+/* The CUDA, HIP and SUPA runtime APIs differ only in their prefix (cudaMalloc/hipMalloc/...),
+   so the vendor is selected by this prefix macro and every wrapper below has a single body. */
 #if defined(CUDA_SUPPORT)
     #include <cuda_runtime.h>
     #define GPU_VENDOR_NAME     "CUDA"
@@ -27,12 +30,16 @@
     #include <hip/hip_runtime_api.h>
     #define GPU_VENDOR_NAME     "HIP"
     #define GPURT(name)         hip##name
+#elif defined(SUPA_SUPPORT)
+    #include <supa_runtime.h>
+    #define GPU_VENDOR_NAME     "SUPA"
+    #define GPURT(name)         supa##name
 #else
     #define GPU_VENDOR_NAME     "none"
 #endif
 
 #define GPU_NOT_BUILT_MSG   "GPU requested, but this executable was built without GPU support " \
-                            "(CUDA/HIP)."
+                            "(CUDA/HIP/SUPA)."
 
 #ifdef GPU_SUPPORT
 typedef GPURT(Stream_t) GpuStream_t;

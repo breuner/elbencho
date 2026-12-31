@@ -16,9 +16,9 @@
 
 /**
  * Async I/O engine for LocalWorker::asyncBlockSized() based on the batch API of the GPU-direct
- * file API (cuFileBatchIO* or hipFileBatchIO*), used for "--iodepth" greater than 1 with
- * "--gpufile". Data moves between the file and the GPU buffers without a host copy. One batch
- * handle per worker with iodepth entries; each request is submitted on its own and the
+ * file API (cuFileBatchIO*, hipFileBatchIO* or suFileBatchIO*), used for "--iodepth" greater
+ * than 1 with "--gpufile". Data moves between the file and the GPU buffers without a host copy.
+ * One batch handle per worker with iodepth entries; each request is submitted on its own and the
  * completions are polled with the API's status call, so the loop looks the same as for libaio.
  *
  * The batch API needs the driver opened before the handle gets set up (ProgArgs enables
@@ -34,7 +34,7 @@ class GpuFileBatchEngine
 
         /**
          * @param ioDepth number of request slots, i.e. max number of requests in flight.
-         * @throw EXCEPTION on error or when built without cuFile/hipFile support.
+         * @throw EXCEPTION on error or when built without cuFile/hipFile/suFile support.
          */
         template <class EXCEPTION>
         void init(size_t ioDepth)

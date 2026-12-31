@@ -82,6 +82,48 @@ LDFLAGS_HIPFILE_SUPPORT    += -lhipfile
 HIPFILE_SUPPORT_DETECT_ARGS = $(CXXFLAGS_HIPFILE_SUPPORT) $(LDFLAGS_HIPFILE_SUPPORT) \
                               $(HIP_SUPPORT_DETECT_ARGS)
 
+# Try to auto-detect Biren SUPA (runtime) library and include paths...
+# (The paths come from the Biren environment, SUPA_PATH / BIREN_HOME, set by the vendor's env
+# script, and can be overridden on the make command line like the CUDA/HIP paths. surand
+# headers/libs come from the same env script via CPLUS_INCLUDE_PATH / LIBRARY_PATH.)
+SUPA_INCLUDE_PATH        ?= $(shell for d in "$$SUPA_PATH/include" "$$BIREN_HOME/supa/include" \
+                            /usr/local/supa/include; do \
+                            [ -f "$$d/supa_runtime.h" ] && echo "$$d" && break; done)
+SUPA_LIB_PATH            ?= $(shell for d in "$$BIREN_HOME/targets/$$(uname -m)-linux/lib" \
+                            "$$SUPA_PATH/lib" "$$BIREN_HOME/supa/lib" /usr/local/supa/lib; do \
+                            [ -f "$$d/libsupart.so" ] && echo "$$d" && break; done)
+
+# Prepare SUPA compile/link flags...
+ifneq ($(SUPA_INCLUDE_PATH),)
+ CXXFLAGS_SUPA_SUPPORT    += -I $(SUPA_INCLUDE_PATH)
+endif
+ifneq ($(SUPA_LIB_PATH),)
+ LDFLAGS_SUPA_SUPPORT     += -L $(SUPA_LIB_PATH) -Wl,-rpath,$(SUPA_LIB_PATH)
+endif
+CXXFLAGS_SUPA_SUPPORT     += -DSUPA_SUPPORT
+LDFLAGS_SUPA_SUPPORT      += -lsupart -lsurand
+SUPA_SUPPORT_DETECT_ARGS   = $(CXXFLAGS_SUPA_SUPPORT) $(LDFLAGS_SUPA_SUPPORT)
+
+# Try to auto-detect Biren suFile library and include paths...
+SUFILE_INCLUDE_PATH      ?= $(shell for d in "$$BIREN_HOME/libsufile/include" \
+                            /usr/local/sufile/include; do \
+                            [ -f "$$d/sufile.h" ] && echo "$$d" && break; done)
+SUFILE_LIB_PATH          ?= $(shell for d in "$$BIREN_HOME/targets/$$(uname -m)-linux/lib" \
+                            "$$BIREN_HOME/libsufile/lib" /usr/local/sufile/lib; do \
+                            [ -f "$$d/libsufile.so" ] && echo "$$d" && break; done)
+
+# Prepare SUFILE compile/link flags...
+ifneq ($(SUFILE_INCLUDE_PATH),)
+ CXXFLAGS_SUFILE_SUPPORT  += -I $(SUFILE_INCLUDE_PATH)
+endif
+ifneq ($(SUFILE_LIB_PATH),)
+ LDFLAGS_SUFILE_SUPPORT   += -L $(SUFILE_LIB_PATH) -Wl,-rpath,$(SUFILE_LIB_PATH)
+endif
+CXXFLAGS_SUFILE_SUPPORT   += -DSUFILE_SUPPORT
+LDFLAGS_SUFILE_SUPPORT    += -lsufile
+SUFILE_SUPPORT_DETECT_ARGS = $(CXXFLAGS_SUFILE_SUPPORT) $(LDFLAGS_SUFILE_SUPPORT) \
+                              $(SUPA_SUPPORT_DETECT_ARGS)
+
 ####### LIB "backtrace" ########
 
 # Detect backtrace library to support backtraces with line numbers. If the lib is not available
@@ -158,7 +200,7 @@ LDFLAGS += $(LIB_BOOST_SYSTEM_DETECTED)
 # Only one GPU vendor per executable: an explicitly enabled HIP disables the CUDA auto-detection,
 # and so does an explicitly disabled CUDA (because CUFILE would force CUDA on).
 ifeq ($(CUFILE_SUPPORT),)
- ifneq ($(filter 1,$(HIP_SUPPORT) $(HIPFILE_SUPPORT)),)
+ ifneq ($(filter 1,$(HIP_SUPPORT) $(HIPFILE_SUPPORT) $(SUPA_SUPPORT) $(SUFILE_SUPPORT)),)
   CUFILE_SUPPORT := 0
  endif
  ifeq ($(CUDA_SUPPORT),0)
@@ -191,7 +233,7 @@ endif
 ########## CUDA Support #############
 
 ifeq ($(CUDA_SUPPORT),)
- ifneq ($(filter 1,$(HIP_SUPPORT) $(HIPFILE_SUPPORT)),)
+ ifneq ($(filter 1,$(HIP_SUPPORT) $(HIPFILE_SUPPORT) $(SUPA_SUPPORT) $(SUFILE_SUPPORT)),)
   CUDA_SUPPORT := 0
  endif
 endif
@@ -227,6 +269,9 @@ ifeq ($(HIPFILE_SUPPORT),)
  ifeq ($(CUDA_SUPPORT),1)
   HIPFILE_SUPPORT := 0
  endif
+ ifeq ($(SUPA_SUPPORT),1)
+  HIPFILE_SUPPORT := 0
+ endif
  ifeq ($(HIP_SUPPORT),0)
   HIPFILE_SUPPORT := 0
  endif
@@ -260,6 +305,9 @@ ifeq ($(HIP_SUPPORT),)
  ifeq ($(CUDA_SUPPORT),1)
   HIP_SUPPORT := 0
  endif
+ ifeq ($(SUPA_SUPPORT),1)
+  HIP_SUPPORT := 0
+ endif
 endif
 
 ifeq ($(HIP_SUPPORT),)
@@ -287,16 +335,90 @@ endif
 
 ########## End HIP Support ##########
 
+####### SUFILE Support ##############
+##### (Depends on SUPA_SUPPORT) #####
+
+# Only one GPU vendor per executable: CUDA (explicit, forced by a plugin or auto-detected above)
+# disables the SUFILE auto-detection. A disabled SUPA disables it too (because SUFILE would force
+# SUPA on).
+ifeq ($(SUFILE_SUPPORT),)
+ ifeq ($(CUDA_SUPPORT),1)
+  SUFILE_SUPPORT := 0
+ endif
+ ifeq ($(HIP_SUPPORT),1)
+  SUFILE_SUPPORT := 0
+ endif
+ ifeq ($(SUPA_SUPPORT),0)
+  SUFILE_SUPPORT := 0
+ endif
+endif
+
+ifeq ($(SUFILE_SUPPORT),)
+ ifdef BUILD_VERBOSE
+  $(info [TEST_SUFILE] $(CXX) -o $(TEST_OBJ_FILE) $(TEST_C_FILE) $(SUFILE_SUPPORT_DETECT_ARGS) )
+ endif
+
+ SUFILE_SUPPORT_DETECTED = $(shell \
+    if $(CXX) -o $(TEST_OBJ_FILE) $(TEST_C_FILE) $(SUFILE_SUPPORT_DETECT_ARGS) 1>/dev/null 2>&1; \
+    then echo 1; \
+    else echo 0; \
+    fi)
+
+ SUFILE_SUPPORT := $(SUFILE_SUPPORT_DETECTED)
+endif
+
+ifeq ($(SUFILE_SUPPORT),1)
+ CXXFLAGS     += $(CXXFLAGS_SUFILE_SUPPORT)
+ LDFLAGS      += $(LDFLAGS_SUFILE_SUPPORT)
+ override SUPA_SUPPORT = 1
+endif
+
+###### End SUFILE Support ##########
+
+########## SUPA Support #############
+
+# Only one GPU vendor per executable: CUDA/HIP win when found unless SUPA_SUPPORT=1 is given.
+ifeq ($(SUPA_SUPPORT),)
+ ifeq ($(CUDA_SUPPORT),1)
+  SUPA_SUPPORT := 0
+ endif
+ ifeq ($(HIP_SUPPORT),1)
+  SUPA_SUPPORT := 0
+ endif
+endif
+
+ifeq ($(SUPA_SUPPORT),)
+ ifdef BUILD_VERBOSE
+  $(info [TEST_SUPA] $(CXX) -o $(TEST_OBJ_FILE) $(TEST_C_FILE) $(SUPA_SUPPORT_DETECT_ARGS) )
+ endif
+
+ SUPA_SUPPORT_DETECTED = $(shell \
+    if $(CXX) -o $(TEST_OBJ_FILE) $(TEST_C_FILE) $(SUPA_SUPPORT_DETECT_ARGS) 1>/dev/null 2>&1; \
+    then echo 1; \
+    else echo 0; \
+    fi)
+
+ SUPA_SUPPORT := $(SUPA_SUPPORT_DETECTED)
+endif
+
+ifeq ($(SUPA_SUPPORT),1)
+ CXXFLAGS     += $(CXXFLAGS_SUPA_SUPPORT)
+ LDFLAGS      += $(LDFLAGS_SUPA_SUPPORT)
+endif
+
+########## End SUPA Support ##########
+
 ####### Vendor-neutral GPU defines #######
 
 # The sources outside source/toolkits/gpu/ only test these two; the vendor defines
-# (CUDA_SUPPORT/HIP_SUPPORT, CUFILE_SUPPORT/HIPFILE_SUPPORT) are tested in the GPU toolkit only.
+# (CUDA_SUPPORT/HIP_SUPPORT/SUPA_SUPPORT, CUFILE_SUPPORT/HIPFILE_SUPPORT/SUFILE_SUPPORT) are
+# tested in the GPU toolkit only.
 
-ifneq ($(filter 1,$(CUDA_SUPPORT) $(HIP_SUPPORT)),)
+ifneq ($(filter 1,$(CUDA_SUPPORT) $(HIP_SUPPORT) $(SUPA_SUPPORT)),)
  CXXFLAGS += -DGPU_SUPPORT
 endif
 
-ifneq ($(filter 1,$(CUFILE_SUPPORT) $(HIPFILE_SUPPORT)),)
+ifneq ($(filter 1,$(CUFILE_SUPPORT) $(HIPFILE_SUPPORT) $(SUFILE_SUPPORT)),)
  CXXFLAGS += -DGPUFILE_SUPPORT
 endif
 

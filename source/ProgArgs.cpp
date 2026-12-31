@@ -338,12 +338,12 @@ void ProgArgs::defineAllowedArgs()
 #ifdef GPUFILE_SUPPORT
 /*gp*/  (ARG_GPUDIRECT_LONG,
             "Use GPU-direct storage access, i.e. reads/writes directly to/from GPU memory "
-            "(GPUDirect Storage via the cuFile API on Nvidia GPUs, the hipFile API on AMD GPUs). "
-            "Enables \"--" ARG_DIRECTIO_LONG "\", \"--" ARG_GPUFILE_LONG "\", \"--"
-            ARG_GPUFILEBUFREG_LONG "\".")
+            "(GPUDirect Storage via the cuFile API on Nvidia GPUs, the hipFile API on AMD GPUs, "
+            "the suFile API on Biren GPUs). Enables \"--" ARG_DIRECTIO_LONG "\", \"--"
+            ARG_GPUFILE_LONG "\", \"--" ARG_GPUFILEBUFREG_LONG "\".")
 /*gp*/  (ARG_GPUFILE_LONG, bpo::bool_switch(&this->useGpuFileApi),
-            "Use the GPU-direct file API (cuFile on Nvidia GPUs, hipFile on AMD GPUs) for "
-            "reads/writes directly to/from GPU memory.")
+            "Use the GPU-direct file API (cuFile on Nvidia GPUs, hipFile on AMD GPUs, suFile on "
+            "Biren GPUs) for reads/writes directly to/from GPU memory.")
 /*gp*/  (ARG_GPUFILEBUFREG_LONG, bpo::bool_switch(&this->useGpuFileBufReg),
             "Register GPU buffers for DMA when using the GPU-direct file API.")
 /*gp*/  (ARG_GPUFILEDRIVEROPEN_LONG, bpo::bool_switch(&this->useGpuFileDriverOpen),
@@ -360,7 +360,8 @@ void ProgArgs::defineAllowedArgs()
 			"When this is given in service mode then the given list will override any list given "
 			"by the master, which can be used to bind specific service instances to specific GPUs. "
 			"The special value \"" GPUIDS_ALL_ARG "\" is short for the list of all available GPUs. "
-			"(Hint: GPU IDs are 0-based; see 'nvidia-smi' or 'rocm-smi' for available GPU IDs.)")
+			"(Hint: GPU IDs are 0-based; see 'nvidia-smi', 'rocm-smi' or 'brsmi' for available "
+			"GPU IDs.)")
 /*gp*/	(ARG_GPUPERSERVICE_LONG, bpo::bool_switch(&this->assignGPUPerService),
 			"Assign GPUs round robin to service instances (i.e. one GPU per service) instead of "
 			"default round robin to threads (i.e. multiple GPUs per service, if multiple given).")
@@ -1324,11 +1325,12 @@ void ProgArgs::checkArgs()
     s3Args.precreateMpuSharingUploadIDs(*this); // requires customTree to be initialized
 
 	if(useGpuFileApi && (ioDepth > 1) && (benchMode != BenchMode_S3) )
-    { // async GPU-direct I/O goes through the batch API of cuFile/hipFile (GpuFileBatchEngine)
+    { // async GPU-direct I/O goes through the batch API of cuFile/hipFile/suFile
+      // (GpuFileBatchEngine)
         if(ioDepth > GPUFILE_BATCH_MAX_DEPTH)
-            throw ProgException("GPU-direct file API (cuFile/hipFile) batch queue supports at "
-                "most " + std::to_string(GPUFILE_BATCH_MAX_DEPTH) + " entries per thread "
-                "(\"--" ARG_IODEPTH_LONG "\"). Given: " + std::to_string(ioDepth) );
+            throw ProgException("GPU-direct file API (cuFile/hipFile/suFile) batch queue "
+                "supports at most " + std::to_string(GPUFILE_BATCH_MAX_DEPTH) + " entries per "
+                "thread (\"--" ARG_IODEPTH_LONG "\"). Given: " + std::to_string(ioDepth) );
 
         for(const auto& sizeAndWeight : blockSizeMix.getSizesAndWeights() )
             if( (sizeAndWeight.first % GPUFILE_BATCH_ALIGN) != 0)
@@ -1354,8 +1356,8 @@ void ProgArgs::checkArgs()
 
     if(useGpuFileApi && !journalDirStr.empty() )
         throw ProgException("Journaled data verification (\"--" ARG_JOURNALDIR_LONG "\") cannot "
-            "be used together with the GPU-direct file API (cuFile/hipFile), because the journal "
-            "fills and verifies the host buffers, which GPU-direct I/O does not use.");
+            "be used together with the GPU-direct file API (cuFile/hipFile/suFile), because the "
+            "journal fills and verifies the host buffers, which GPU-direct I/O does not use.");
 
     if(useIoUring)
     {
@@ -2263,7 +2265,8 @@ void ProgArgs::prepareSpdk()
        LocalWorker copyies namespace IDs to FD vector to use generic blockdev functions for SPDK. */
 
     if(useGpuFileApi)
-        throw ProgException("GPU-direct file API (cuFile/hipFile) not supported in SPDK mode");
+        throw ProgException("GPU-direct file API (cuFile/hipFile/suFile) not supported in SPDK "
+            "mode");
 
     if(useMmap)
         throw ProgException("mmap not supported in SPDK mode");
@@ -2743,7 +2746,7 @@ void ProgArgs::parseGPUIDs()
 		return; // nothing to do
 
     #ifndef GPU_SUPPORT
-        throw ProgException("GPU IDs defined, but built without GPU support (CUDA/HIP).");
+        throw ProgException("GPU IDs defined, but built without GPU support (CUDA/HIP/SUPA).");
     #else
         if(gpuIDsStr == GPUIDS_ALL_ARG)
         {
@@ -3616,6 +3619,18 @@ void ProgArgs::printVersionAndBuildInfo()
     includedStream << "hipfile ";
 #else
     notIncludedStream << "hipfile ";
+#endif
+
+#ifdef SUPA_SUPPORT
+    includedStream << "supa ";
+#else
+    notIncludedStream << "supa ";
+#endif
+
+#ifdef SUFILE_SUPPORT
+    includedStream << "sufile ";
+#else
+    notIncludedStream << "sufile ";
 #endif
 
 #ifdef LIBAIO_SUPPORT

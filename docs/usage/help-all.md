@@ -32,8 +32,8 @@ All options in alphabetical order:
                           "balanced" for good balance of speed and randomness; 
                           "strong" for high CPU cost but strong randomness. 
                           When GPUs are given then the default random generator
-                          of the GPU vendor's library (curand/hipRAND) will be 
-                          used and this value is ignored. (Default: fast)
+                          of the GPU vendor's library (curand/hipRAND/surand)
+                          will be used and this value is ignored. (Default: fast)
   --blockvarpct arg       Block variance percentage. Defines the percentage of 
                           each block that will be refilled with random data 
                           between writes. This can be used to defeat 
@@ -108,11 +108,11 @@ All options in alphabetical order:
   --gpudirect             Use GPU-direct storage access, i.e. reads/writes 
                           directly to/from GPU memory (GPUDirect Storage via 
                           the cuFile API on Nvidia GPUs, the hipFile API on AMD
-                          GPUs). Enables "--direct", "--gpufile", 
-                          "--gpufilebufreg".
+                          GPUs, the suFile API on Biren GPUs). Enables
+                          "--direct", "--gpufile", "--gpufilebufreg".
   --gpufile               Use the GPU-direct file API (cuFile on Nvidia GPUs, 
-                          hipFile on AMD GPUs) for reads/writes directly 
-                          to/from GPU memory.
+                          hipFile on AMD GPUs, suFile on Biren GPUs) for
+                          reads/writes directly to/from GPU memory.
   --gpufilebufreg         Register GPU buffers for DMA when using the 
                           GPU-direct file API.
   --gpufiledriveropen     Explicitly initialize the GPU-direct file API library
@@ -129,7 +129,8 @@ All options in alphabetical order:
                           specific service instances to specific GPUs. The 
                           special value "all" is short for the list of all 
                           available GPUs. (Hint: GPU IDs are 0-based; see 
-                          'nvidia-smi' or 'rocm-smi' for available GPU IDs.)
+                          'nvidia-smi', 'rocm-smi' or 'brsmi' for available GPU
+                          IDs.)
   --gpuperservice         Assign GPUs round robin to service instances (i.e. 
                           one GPU per service) instead of default round robin 
                           to threads (i.e. multiple GPUs per service, if 

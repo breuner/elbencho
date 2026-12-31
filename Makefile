@@ -190,6 +190,8 @@ ifeq ($(CYGWIN_SUPPORT), 1)
   COREBIND_SUPPORT   := 0
   HIP_SUPPORT        := 0
   HIPFILE_SUPPORT    := 0
+  SUPA_SUPPORT       := 0
+  SUFILE_SUPPORT     := 0
   LIBAIO_SUPPORT     := 0
   LIBNUMA_SUPPORT    := 0
   LIBURING_SUPPORT   := 0
@@ -214,6 +216,8 @@ ifeq ($(shell uname -s),Darwin)
   COREBIND_SUPPORT   := 0
   HIP_SUPPORT        := 0
   HIPFILE_SUPPORT    := 0
+  SUPA_SUPPORT       := 0
+  SUFILE_SUPPORT     := 0
   IBVERBS_SUPPORT    := 0
   RDMACM_SUPPORT     := 0
   LIBAIO_SUPPORT     := 0
@@ -380,6 +384,7 @@ FEATURES_STR     := ALTHTTPSVC_SUPPORT=$(ALTHTTPSVC_SUPPORT) BACKTRACE_SUPPORT=$
 	COREBIND_SUPPORT=$(COREBIND_SUPPORT) CUDA_SUPPORT=$(CUDA_SUPPORT) \
 	CUFILE_SUPPORT=$(CUFILE_SUPPORT) CYGWIN_SUPPORT=$(CYGWIN_SUPPORT) HDFS_SUPPORT=$(HDFS_SUPPORT) \
 	HIP_SUPPORT=$(HIP_SUPPORT) HIPFILE_SUPPORT=$(HIPFILE_SUPPORT) \
+	SUPA_SUPPORT=$(SUPA_SUPPORT) SUFILE_SUPPORT=$(SUFILE_SUPPORT) \
 	IBVERBS_SUPPORT=$(IBVERBS_SUPPORT) LIBAIO_SUPPORT=$(LIBAIO_SUPPORT) \
 	LIBFABRIC_SUPPORT=$(LIBFABRIC_SUPPORT) LIBNUMA_SUPPORT=$(LIBNUMA_SUPPORT) \
 	LIBURING_SUPPORT=$(LIBURING_SUPPORT) MPI_SUPPORT=$(MPI_SUPPORT) \
@@ -520,6 +525,14 @@ endif
 
 ifeq ($(HIP_SUPPORT),1)
 	$(info [OPT] AMD HIP support enabled$(if $(BUILD_VERBOSE), (HIP_INCLUDE_PATH: $(HIP_INCLUDE_PATH))))
+endif
+
+ifeq ($(SUPA_SUPPORT),1)
+	$(info [OPT] Biren SUPA support enabled$(if $(BUILD_VERBOSE), (SUPA_INCLUDE_PATH: $(SUPA_INCLUDE_PATH))))
+endif
+
+ifeq ($(SUFILE_SUPPORT),1)
+	$(info [OPT] Biren SUFILE support enabled$(if $(BUILD_VERBOSE), (SUFILE_INCLUDE_PATH: $(SUFILE_INCLUDE_PATH))))
 endif
 
 ifeq ($(LIBURING_SUPPORT),1)
@@ -734,6 +747,16 @@ help:
 	@echo '                             hipFile API. By default, hipFile support will be'
 	@echo '                             enabled when hipFile development files are found.'
 	@echo '                             (hipfile.h and libhipfile.so)'
+	@echo '   SUPA_SUPPORT=0|1        - Manually enable (=1) or disable (=0) support for'
+	@echo '                             SUPA to work with Biren GPU memory. By default, SUPA'
+	@echo '                             support will be enabled when SUPA development files'
+	@echo '                             are found. (supa_runtime.h, libsupart.so and'
+	@echo '                             libsurand.so)'
+	@echo '   SUFILE_SUPPORT=0|1      - Manually enable (=1) or disable (=0) support for'
+	@echo '                             GPU-direct storage access on Biren GPUs through the'
+	@echo '                             suFile API. By default, suFile support will be'
+	@echo '                             enabled when suFile development files are found.'
+	@echo '                             (sufile.h and libsufile.so)'
 	@echo '   HDFS_SUPPORT=0|1        - Build with support for Hadoop HDFS. HADOOP_HOME'
 	@echo '                             and JAVA_HOME need to be set correctly so that'
 	@echo '                             $$HADDOP_HOME/include/hdfs.h and'
@@ -804,6 +827,14 @@ help:
 	@echo '                                (Default: search under /opt/rocm*")'
 	@echo '   HIPFILE_LIB_PATH=<path>    - Path to directory containing libhipfile.so.'
 	@echo '                                (Default: search under /opt/rocm*")'
+	@echo '   SUPA_INCLUDE_PATH=<path>   - Path to directory containing supa_runtime.h.'
+	@echo '                                (Default: under $$SUPA_PATH, $$BIREN_HOME/supa")'
+	@echo '   SUPA_LIB_PATH=<path>       - Path to directory containing libsupart.so.'
+	@echo '                                (Default: under $$BIREN_HOME/targets/*-linux/lib")'
+	@echo '   SUFILE_INCLUDE_PATH=<path> - Path to directory containing sufile.h.'
+	@echo '                                (Default: under $$BIREN_HOME/libsufile/include")'
+	@echo '   SUFILE_LIB_PATH=<path>     - Path to directory containing libsufile.so.'
+	@echo '                                (Default: under $$BIREN_HOME/targets/*-linux/lib")'
 	@echo
 	@echo 'Targets:'
 	@echo '   all (default)     - Build executable'

@@ -471,7 +471,7 @@ class ProgArgs
         bool useBriefLiveStats; // single-line live stats
         bool useBriefLiveStatsNewLine; /* newline instead of line erase on update. implicitly sets
                                             useBriefLiveStats=true */
-        bool useGpuFileApi; // use GPU-direct file API (cuFile/hipFile) for reads/writes to/from GPU memory
+        bool useGpuFileApi; // use GPU-direct file API (cuFile/hipFile/suFile) for reads/writes to/from GPU memory
         bool useGpuFileDriverOpen; // true to explicitly open the GPU-direct file API driver
         bool useGpuHostBufReg; // register/pin host buffer to speed up copy into GPU memory
         bool useCustomTreeRandomize; // randomize order of custom tree files

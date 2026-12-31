@@ -6,14 +6,16 @@
 # read back with the integrity check: first with the GPU buffers only
 # ("--gpuids", elbencho copies between its host buffers and the GPU around each
 # file I/O), then with GPU-direct storage access ("--gpudirect", the GPU-direct
-# file API cuFile or hipFile moves the data between the file and the GPU memory
-# without a host copy), and then again asynchronously ("--iodepth" above 1 goes
+# file API cuFile, hipFile or suFile moves the data between the file and the
+# GPU memory without a host copy), and then again asynchronously ("--iodepth"
+# above 1 goes
 # through the batch interface of that API). The operations log of the read phase
 # confirms which I/O call was used. Skips without a GPU build or a GPU; the two
 # GPU-direct rounds skip without the file API in the build or without direct IO
 # on the test file system.
 # The vendor's management tool lists the GPU (nvidia-smi for CUDA, amd-smi for
-# HIP); ELBENCHO_TEST_GPU_ID names it where that tool is missing. The buffers
+# HIP, brsmi for SUPA); ELBENCHO_TEST_GPU_ID names it where that tool is
+# missing. The buffers
 # are small (a few MiB per thread), so that the GPU can be in use by other
 # programs at the same time.
 
@@ -40,8 +42,14 @@ elif has_build_feature hip; then
     GPUFILE_BATCH_READ_OP="hipFileBatchRead"
     GPU_ID="${ELBENCHO_TEST_GPU_ID:-$(amd-smi list --csv 2>/dev/null | awk -F, 'NR == 2 { print $1 }')}"
     GPU_TOOL="amd-smi"
+elif has_build_feature supa; then
+    GPUFILE_FEATURE="sufile"
+    GPUFILE_READ_OP="suFileRead"
+    GPUFILE_BATCH_READ_OP="suFileBatchRead"
+    GPU_ID="${ELBENCHO_TEST_GPU_ID:-$(brsmi --query-gpu=index --format=csv,noheader 2>/dev/null | head -n1)}"
+    GPU_TOOL="brsmi"
 else
-    tap_skip_all "elbencho was built without GPU support (CUDA/HIP)"
+    tap_skip_all "elbencho was built without GPU support (CUDA/HIP/SUPA)"
 fi
 
 if [ -z "$GPU_ID" ]; then

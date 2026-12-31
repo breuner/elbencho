@@ -20,6 +20,15 @@
     #include <hipfile.h>
 #endif
 
+#ifdef SUPA_SUPPORT
+	#include <supa_runtime.h>
+	#include <surand.h>
+#endif
+
+#ifdef SUFILE_SUPPORT
+	#include <sufile.h>
+#endif
+
 #ifdef LIBURING_SUPPORT
     #include <liburing.h>
 #endif
