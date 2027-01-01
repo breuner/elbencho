@@ -9,6 +9,7 @@
 ### General Changes
 * Open file descriptor limit now gets raised to the hard limit by default.
 * Updated mimalloc lib for static builds to latest v3.7.3.
+* Updated S3 to latest AWS SDK CPP v1.11.960.
 
 ### Contributors
 Thanks to Gary Oikawa for helpful comments and suggestions.
