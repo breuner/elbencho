@@ -8,6 +8,7 @@
 
 ### General Changes
 * Open file descriptor limit now gets raised to the hard limit by default.
+* Updated mimalloc lib for static builds to latest v3.7.3.
 
 ### Contributors
 Thanks to Gary Oikawa for helpful comments and suggestions.
