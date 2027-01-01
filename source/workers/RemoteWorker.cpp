@@ -521,6 +521,9 @@ void RemoteWorker::waitForBenchPhaseCompletion(bool checkInterruption)
                     statusTree.get<uint64_t>(XFER_STATS_LAT_MAX_ENTRIES_RWMIXREAD) );
             }
 
+            // last, because live stats read this flag before the counters
+            isRampDone = statusTree.get<bool>(XFER_STATS_RAMPSETTLED);
+
 			IF_UNLIKELY(numWorkersDoneWithError)
 			{
 				std::string errorMsg = statusTree.get<std::string>(XFER_STATS_ERRORHISTORY);

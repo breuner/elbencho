@@ -54,6 +54,8 @@
 #define FULLSCREEN_WORKERS_TITLE_CPU                "CPU"
 #define FULLSCREEN_WORKERS_TITLE_SERVICE            "Service"
 
+#define LIVESTATS_WARMUP_MARKER                     "(warm-up)"
+
 /**
  * return "std::to_string(VAL_B ? (VAL_A / VAL_B) : 0)" to prevent div by zero.
  */
@@ -274,6 +276,9 @@ void LiveStats::printSingleLineLiveStatsLine(LiveResults& liveResults)
 
 	stream <<
 		UnitTk::elapsedSecToHumanStr(elapsedSec.count() );
+
+    if(!statistics.isRampSettled() )
+        stream << " " LIVESTATS_WARMUP_MARKER;
 
 	std::string lineStr(stream.str() );
 
@@ -902,6 +907,9 @@ void LiveStats::printFullScreenLiveStatsGlobalInfo(const LiveResults& liveResult
     if(timeLimitSecs)
         elapsedTimeStr += " / " + UnitTk::elapsedSecToHumanStr(timeLimitSecs);
 
+    if(!statistics.isRampSettled() )
+        elapsedTimeStr += " " LIVESTATS_WARMUP_MARKER;
+
     VEC2D_SET_AUTOGROW(outHeaderStatsTxtTable, rowIdx, colIdx++, FULLSCREEN_HEADER_TITLE_PHASE);
     VEC2D_SET_AUTOGROW(outHeaderStatsTxtTable, rowIdx, colIdx++, liveResults.phaseName);
     VEC2D_SET_AUTOGROW(outHeaderStatsTxtTable, rowIdx, colIdx++, FULLSCREEN_HEADER_TITLE_CPU);
@@ -1262,6 +1270,10 @@ void LiveStats::updateLiveStatsLiveOps(LiveResults& liveResults, size_t elapsedM
             "Backtrace: \n" + backtraceStr);
     }
 
+    // sampled before the counters: an interval is measured only if settled at its start
+    liveResults.isMeasuredInterval = isRampSettledAtLastRefresh;
+    isRampSettledAtLastRefresh = statistics.isRampSettled();
+
     LiveWorkerStats total;
 
     statistics.updateLiveStats(elapsedMS, total);
@@ -1300,7 +1312,7 @@ void LiveStats::updateLiveStatsLiveOps(LiveResults& liveResults, size_t elapsedM
 		liveResults.percentDoneReadMix = 0; // no % available in phases like "sync" or "dropcaches"
 	}
 
-    if(progArgs.getShowGraph() )
+    if(progArgs.getShowGraph() && liveResults.isMeasuredInterval)
     {
         std::chrono::milliseconds phaseElapsedMS =
             std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -1323,6 +1335,7 @@ void LiveStats::printLiveStats()
         (TerminalTk::isStdoutTTY() || progArgs.getUseBriefLiveStatsNewLine() );
 
     samples.clear(); // new phase
+    isRampSettledAtLastRefresh = !workersSharedData.isRampActive;
 
     prepLiveCSVFile();
 
@@ -1450,8 +1463,8 @@ void LiveStats::prepLiveCSVFile()
  */
 void LiveStats::printLiveStatsCSV(const LiveResults& liveResults)
 {
-	if(liveCSVFileFD == -1)
-		return; // output file not open => nothing to do
+	if( (liveCSVFileFD == -1) || !liveResults.isMeasuredInterval)
+		return; // output file not open or warm-up interval
 
     auto now = std::chrono::system_clock::now();
     time_t time = std::chrono::system_clock::to_time_t(now);

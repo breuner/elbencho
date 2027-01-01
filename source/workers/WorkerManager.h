@@ -40,7 +40,13 @@ class WorkerManager
 		WorkerVec workerVec;
 		WorkersSharedData workersSharedData;
 
+        std::thread rampTimerThread;
+        bool rampTimerStopRequested{false}; // protected by workersSharedData.mutex
+
 		void interruptAndNotifyWorkersUnlocked();
+        void startRampTimer();
+        void stopRampTimer();
+        void rampTimerLoop(std::chrono::steady_clock::time_point rampDeadlineT);
 
 		// inliners
 	public:

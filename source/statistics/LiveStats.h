@@ -63,6 +63,7 @@ class LiveResults
 		LiveOps newLiveOpsReadMix; // live ops from current round
 		LiveOps liveOpsPerSec; // live ops per sec in the current round
 		LiveOps liveOpsPerSecReadMix; // live ops per sec in the current round
+        bool isMeasuredInterval = true; // false if values still hold "--ramp" warm-up data
 		size_t percentDone; // total percent done based on bytes (if any) or num entries in phase
 		size_t percentDoneReadMix; // total percent done based on bytes (if any) or entries in phase
 
@@ -114,6 +115,7 @@ class LiveStats
 		bool consoleBufferingDisabled{false};
 		int liveCSVFileFD = -1; // fd for live stats csv file
         LiveOpsSampleVec samples; // the live stats intervals of the current phase ("--graph")
+        bool isRampSettledAtLastRefresh{true}; // warm-up stats dropped as of last refresh
 
 		void disableConsoleBuffering();
 		void resetConsoleBuffering();

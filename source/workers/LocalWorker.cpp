@@ -337,9 +337,12 @@ void LocalWorker::finishPhase()
 	{
 		std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
 
+        std::chrono::steady_clock::time_point measurementStartT = isRampDone ?
+            rampEndT : workersSharedData->phaseStartT;
+
 		std::chrono::microseconds elapsedDurationUSec =
 			std::chrono::duration_cast<std::chrono::microseconds>
-			(now - workersSharedData->phaseStartT);
+            (now - measurementStartT);
 		uint64_t finishElapsedUSec = elapsedDurationUSec.count();
 
 		elapsedUSecVec.resize(1);

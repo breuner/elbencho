@@ -86,6 +86,22 @@ bool Statistics::isAggregated(size_t workerIdx) const
         !progArgs.getNetBenchArgs().isServerService(workerIdx);
 }
 
+/**
+ * Whether all counted workers have dropped their "--ramp" warm-up stats, i.e. whether the live
+ * counters refer to the measured window only.
+ */
+bool Statistics::isRampSettled() const
+{
+    for(size_t i=0; i < workerVec.size(); i++)
+    {
+        if(!isAggregated(i) )
+            continue;
+        if(!workerVec[i]->isRampSettled() )
+            return false;
+    }
+    return true;
+}
+
 size_t Statistics::countAggregatedWorkers() const
 {
     size_t numWorkers = 0;
@@ -105,8 +121,6 @@ void Statistics::getLiveStatsAsPropertyTreeForService(bpt::ptree& outTree)
 	LiveOps liveOpsReadMix;
 	LiveLatency liveLatency;
 
-	getLiveOps(liveOps, liveOpsReadMix, liveLatency);
-
 	std::chrono::seconds elapsedDurationSecs =
 				std::chrono::duration_cast<std::chrono::seconds>
 				(std::chrono::steady_clock::now() - workersSharedData.phaseStartT);
@@ -125,9 +139,15 @@ void Statistics::getLiveStatsAsPropertyTreeForService(bpt::ptree& outTree)
 
     lock.unlock(); // U N L O C K
 
+    // after numWorkersDone so a final poll isn't stale, before the counters so "true" is reliable
+    const bool rampSettled = isRampSettled();
+
+	getLiveOps(liveOps, liveOpsReadMix, liveLatency);
+
 	outTree.put(XFER_STATS_NUMENTRIESDONE, liveOps.numEntriesDone);
 	outTree.put(XFER_STATS_NUMBYTESDONE, liveOps.numBytesDone);
 	outTree.put(XFER_STATS_NUMIOPSDONE, liveOps.numIOPSDone);
+    outTree.put(XFER_STATS_RAMPSETTLED, rampSettled);
 	outTree.put(XFER_STATS_CPUUTIL, (unsigned) liveCpuUtil.getCPUUtilPercent() );
 	outTree.put(XFER_STATS_ELAPSEDSECS, elapsedSecs);
 	outTree.put(XFER_STATS_LAT_NUM_IOPS, liveLatency.numAvgIOLatValues);

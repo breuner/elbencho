@@ -73,6 +73,8 @@ void Worker::incNumWorkersDoneWithError()
  */
 void Worker::checkInterruptionRequest()
 {
+    checkRampStatsReset();
+
 	IF_UNLIKELY(isInterruptionRequested)
 		throw WorkerInterruptedException("Received friendly request to interrupt execution.");
 }
@@ -86,11 +88,35 @@ void Worker::checkInterruptionRequest()
  */
 void Worker::checkInterruptionRequest(std::function<void()> func)
 {
+    checkRampStatsReset();
+
 	IF_UNLIKELY(isInterruptionRequested)
 	{
 		func();
 		throw WorkerInterruptedException("Received friendly request to interrupt execution.");
 	}
+}
+
+// only the worker thread calls this, so no lock
+void Worker::applyRampStatsReset()
+{
+    rampResetPending = false;
+
+    IF_UNLIKELY(phaseFinished)
+        return; // numbers are final and the coordinator may be collecting them
+
+    atomicLiveOps.setToZero();
+    atomicLiveOpsReadMix.setToZero();
+    oldAtomicLiveOps.setToZero();
+    oldAtomicLiveOpsReadMix.setToZero();
+
+    iopsLatHisto.reset();
+    iopsLatHistoReadMix.reset();
+    entriesLatHisto.reset();
+    entriesLatHistoReadMix.reset();
+
+    rampEndT = std::chrono::steady_clock::now();
+    isRampDone = true; // last, so that readers of this flag see the reset and rampEndT
 }
 
 /**

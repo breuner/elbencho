@@ -154,6 +154,8 @@ void WorkerManager::prepareThreads()
 	workersSharedData.phaseStartLocalT = std::chrono::system_clock::now();
 	workersSharedData.currentBenchID = buuids::nil_uuid(); // workers expect this as prep phase ID
 
+    workersSharedData.isRampActive = false;
+
 	workersSharedData.resetNumWorkersDoneUnlocked();
 
 	if(progArgs.getHostsVec().empty() )
@@ -209,6 +211,8 @@ void WorkerManager::prepareThreads()
  */
 void WorkerManager::deleteThreads()
 {
+    stopRampTimer(); // (the timer refers to workerVec, so it may not outlive the workers)
+
 	// cleanup allocated thread objects
 	for(std::thread* thread : threadGroup)
 		delete(thread);
@@ -240,8 +244,9 @@ void WorkerManager::joinAllThreads()
 /**
  * Wait for all workers to finish this phase.
  *
- * @thow WorkerException if any of the workers encountered an error in this phase or
- * 		ProgInterruptedException if user interrupt signal was detected.
+ * @throw WorkerException if any of the workers encountered an error in this phase;
+ * 		ProgInterruptedException if user interrupt signal was detected; ProgException if a worker
+ * 		completed its workload before the end of the "--ramp" warm-up period.
  */
 void WorkerManager::waitForWorkersDone()
 {
@@ -265,6 +270,15 @@ void WorkerManager::waitForWorkersDone()
 
 	} while(!workersDone);
 
+    // a user interrupt ends a phase early for its own reason, which the caller reports
+    if(!WorkersSharedData::gotUserInterruptSignalT)
+    {
+        for(Worker* worker : workerVec)
+            if(!worker->isRampSettled() )
+                throw ProgException("A worker completed its workload before the end of the \"--"
+                    ARG_RAMPSECS_LONG "\" warm-up period, so its results would contain warm-up "
+                    "data.");
+    }
 }
 
 /**
@@ -294,6 +308,9 @@ void WorkerManager::startNextPhase(BenchPhase newBenchPhase, std::string* benchI
 	Logger(Log_VERBOSE) << "Starting benchmark phase: " <<
 		TranslatorTk::benchPhaseToPhaseName(newBenchPhase, &progArgs) << std::endl;
 
+    // (before the stats reset below, as a leftover timer would request another ramp reset)
+    stopRampTimer();
+
 	std::unique_lock<std::mutex> lock(workersSharedData.mutex); // L O C K (scoped)
 
 	workersSharedData.resetNumWorkersDoneUnlocked();
@@ -316,12 +333,73 @@ void WorkerManager::startNextPhase(BenchPhase newBenchPhase, std::string* benchI
 
 	workersSharedData.currentBenchPhase = newBenchPhase;
 
+    // prep and cleanup phases finish too fast to outlast a warm-up
+    workersSharedData.isRampActive = progArgs.getRampSecs() &&
+        ( (newBenchPhase == BenchPhase_CREATEFILES) || (newBenchPhase == BenchPhase_READFILES) );
+    rampTimerStopRequested = false;
 	workersSharedData.cpuUtilFirstDone.update();
 	workersSharedData.cpuUtilLastDone.update();
 	workersSharedData.phaseStartT = std::chrono::steady_clock::now();
     workersSharedData.phaseStartLocalT = std::chrono::system_clock::now();
 
 	workersSharedData.condition.notify_all();
+
+    lock.unlock(); // U N L O C K
+
+    startRampTimer();
+}
+
+// not used on the coordinator, because the services time their own workers
+void WorkerManager::startRampTimer()
+{
+    if(!workersSharedData.isRampActive || !progArgs.getHostsVec().empty() )
+        return;
+
+    const std::chrono::steady_clock::time_point rampDeadlineT =
+        workersSharedData.phaseStartT + std::chrono::seconds(progArgs.getRampSecs() );
+
+    rampTimerThread = std::thread(&WorkerManager::rampTimerLoop, this, rampDeadlineT);
+}
+
+void WorkerManager::rampTimerLoop(std::chrono::steady_clock::time_point rampDeadlineT)
+{
+    std::unique_lock<std::mutex> lock(workersSharedData.mutex); // L O C K (scoped)
+
+    const bool stopRequested = workersSharedData.condition.wait_until(lock, rampDeadlineT,
+        [&, this] { return rampTimerStopRequested; } );
+
+    if(stopRequested)
+        return;
+
+    for(Worker* worker : workerVec)
+        worker->requestRampStatsReset();
+
+    // so that cpu util also refers to the measured window only
+    workersSharedData.cpuUtilFirstDone.update();
+    workersSharedData.cpuUtilLastDone.update();
+
+    lock.unlock(); // U N L O C K
+
+    LOGGER(Log_VERBOSE, "Warm-up period is over, resetting statistics. "
+        "Warm-up time: " << progArgs.getRampSecs() << "s" << std::endl);
+}
+
+/**
+ * Caller must not hold workersSharedData.mutex.
+ */
+void WorkerManager::stopRampTimer()
+{
+    if(!rampTimerThread.joinable() )
+        return;
+
+    {
+        std::unique_lock<std::mutex> lock(workersSharedData.mutex); // L O C K (scoped)
+
+        rampTimerStopRequested = true;
+        workersSharedData.condition.notify_all();
+    }
+
+    rampTimerThread.join();
 }
 
 /**
