@@ -27,6 +27,7 @@
 #include "toolkits/FileTk.h"
 #include "toolkits/gpu/GpuFileTk.h"
 #include "toolkits/gpu/GpuTk.h"
+#include "toolkits/gpu/GpuVerifier.h"
 #include "toolkits/HashTk.h"
 #include "toolkits/NumaTk.h"
 #include "toolkits/random/RandAlgoSelectorTk.h"
@@ -1352,11 +1353,6 @@ void ProgArgs::checkArgs()
         }
     }
 
-    if(useGpuFileApi && !journalDirStr.empty() )
-        throw ProgException("Journaled data verification (\"--" ARG_JOURNALDIR_LONG "\") cannot "
-            "be used together with the GPU-direct file API (cuFile/hipFile), because the journal "
-            "fills and verifies the host buffers, which GPU-direct I/O does not use.");
-
     if(useIoUring)
     {
 #ifndef LIBURING_SUPPORT
@@ -1766,6 +1762,28 @@ void ProgArgs::checkPathDependentArgs()
 
 	if(benchPathType == BenchPathType_FILE)
 		ignoreDelErrors = true; // multiple threads will try to delete the same files
+
+    if(GpuVerifier::isBuilt() && useGpuFileApi && (benchMode == BenchMode_POSIX) &&
+        (integrityCheckSalt || !journalDirStr.empty() ) )
+    { // data gets filled and verified in GPU memory, which works on 64-bit words
+        const uint64_t journalBlockSizeToCheck = journalDirStr.empty() ? 0 : journalBlockSize;
+
+        for(const auto& sizeAndWeight : blockSizeMix.getSizesAndWeights() )
+            if( (sizeAndWeight.first % GPUVERIFY_WORD_SIZE) != 0)
+                throw ProgException("Block size for data verification with the GPU-direct file "
+                    "API is not a multiple of required size. "
+                    "Block size: " + std::to_string(sizeAndWeight.first) + "; "
+                    "Required size: " + std::to_string(GPUVERIFY_WORD_SIZE) );
+
+        if( (fileOffset % GPUVERIFY_WORD_SIZE) || (fileSize % GPUVERIFY_WORD_SIZE) ||
+            (journalBlockSizeToCheck % GPUVERIFY_WORD_SIZE) )
+            throw ProgException("Offset, file size and journal block size for data verification "
+                "with the GPU-direct file API have to be multiples of required size. "
+                "Offset: " + std::to_string(fileOffset) + "; "
+                "File size: " + std::to_string(fileSize) + "; "
+                "Journal block size: " + std::to_string(journalBlockSizeToCheck) + "; "
+                "Required size: " + std::to_string(GPUVERIFY_WORD_SIZE) );
+    }
 
     if(!journalDirStr.empty() )
     {
@@ -3598,6 +3616,12 @@ void ProgArgs::printVersionAndBuildInfo()
 	includedStream << "cufile/gds ";
 #else
 	notIncludedStream << "cufile/gds ";
+#endif
+
+#ifdef GPUVERIFY_SUPPORT
+    includedStream << "gpuverify ";
+#else
+    notIncludedStream << "gpuverify ";
 #endif
 
 #ifdef HDFS_SUPPORT

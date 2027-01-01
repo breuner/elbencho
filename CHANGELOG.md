@@ -2,8 +2,15 @@
 
 ## v3.4.4 (work in progress)
 
+### New Features & Enhancements
+* Data generation and verification of IO buffers for "--verify" and "--journaldir" now happens directly on a GPU when "--gpuids" and "--gpudirect" are given.
+  * The corresponding Makefile option "GPUVERIFY_SUPPORT" gets automatically enabled when required headers/libs are installed.
+
 ### General Changes
 * Open file descriptor limit now gets raised to the hard limit by default.
+
+### Contributors
+Thanks to Gary Oikawa for helpful comments and suggestions.
 
 ## v3.4.3 (Dec 09, 2026)
 

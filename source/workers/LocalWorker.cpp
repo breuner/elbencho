@@ -316,6 +316,7 @@ void LocalWorker::preparePhase()
     initAsyncIOEngine();
     winIO.init();
     s3Mode.init();
+    initGpuVerifier();
     initHDFS();
     netBench.init();
     mpiIo.init();
@@ -977,11 +978,16 @@ void LocalWorker::initPhaseFunctionPointers(bool isFirstPassOfPhase)
             &LocalWorker::gpuMemcpyGpuToHost : &LocalWorker::noOpGpuMemcpy;
         funcPostReadGpuMemcpy = &LocalWorker::noOpGpuMemcpy;
 
-        if(areGPUsGiven && integrityCheckEnabled)
+        /* verification data gets generated in the host buf, so copy it to the GPU buf instead
+           of overwriting it with the GPU buf contents */
+        if(areGPUsGiven && !verifyOnGpu &&
+            (integrityCheckEnabled || progArgs->isJournalingEnabled() ) )
             funcPreWriteGpuMemcpy = &LocalWorker::gpuMemcpyHostToGpu;
 
         if(integrityCheckEnabled)
-            funcPreWriteBlockModifier = &LocalWorker::preWriteIntegrityCheckFillBuf;
+            funcPreWriteBlockModifier = verifyOnGpu ?
+                &LocalWorker::preWriteIntegrityCheckFillGpuBuf :
+                &LocalWorker::preWriteIntegrityCheckFillBuf;
         else
         if(blockVariancePercent && areGPUsGiven)
             funcPreWriteBlockModifier = useGpuDirectIO ?
@@ -1011,11 +1017,15 @@ void LocalWorker::initPhaseFunctionPointers(bool isFirstPassOfPhase)
             else
             {
                 funcPositionalWrite = &LocalWorker::gpuFileWriteAndReadWrapper;
-                funcPostReadGpuMemcpy = &LocalWorker::gpuMemcpyGpuToHost;
+
+                if(!verifyOnGpu)
+                    funcPostReadGpuMemcpy = &LocalWorker::gpuMemcpyGpuToHost;
             }
 
             if(doDirectVerify)
-                funcPostReadBlockChecker = &LocalWorker::postReadIntegrityCheckVerifyBuf;
+                funcPostReadBlockChecker = verifyOnGpu ?
+                    &LocalWorker::postReadIntegrityCheckVerifyGpuBuf :
+                    &LocalWorker::postReadIntegrityCheckVerifyBuf;
         }
 
         // rate limiter / balancer
@@ -1067,12 +1077,17 @@ void LocalWorker::initPhaseFunctionPointers(bool isFirstPassOfPhase)
         funcPostReadGpuMemcpy = (areGPUsGiven && !useGpuDirectIO) ?
             &LocalWorker::gpuMemcpyHostToGpu : &LocalWorker::noOpGpuMemcpy;
 
-        if(useGpuDirectIO && integrityCheckEnabled)
+        if(useGpuDirectIO && integrityCheckEnabled && !verifyOnGpu)
             funcPostReadGpuMemcpy = &LocalWorker::gpuMemcpyGpuToHost;
 
         funcPreWriteBlockModifier = &LocalWorker::noOpIntegrityCheck;
-        funcPostReadBlockChecker = integrityCheckEnabled ?
-            &LocalWorker::postReadIntegrityCheckVerifyBuf : &LocalWorker::noOpIntegrityCheck;
+
+        if(!integrityCheckEnabled)
+            funcPostReadBlockChecker = &LocalWorker::noOpIntegrityCheck;
+        else
+            funcPostReadBlockChecker = verifyOnGpu ?
+                &LocalWorker::postReadIntegrityCheckVerifyGpuBuf :
+                &LocalWorker::postReadIntegrityCheckVerifyBuf;
 
         // rate limiter / balancer
 
@@ -1117,8 +1132,24 @@ void LocalWorker::initPhaseFunctionPointers(bool isFirstPassOfPhase)
          can be what those blocks picked). this also applies in a read phase,
          because a rwmix read that gets converted into an initializing write still needs the fill
          function. both functions no-op for the direction they don't apply to. */
-        funcPreWriteBlockModifier = &LocalWorker::preWriteJournalFillBuf;
-        funcPostReadBlockChecker = &LocalWorker::postReadJournalVerifyBuf;
+        if(verifyOnGpu)
+        {
+            funcPreWriteBlockModifier = &LocalWorker::preWriteJournalFillGpuBuf;
+            funcPostReadBlockChecker = &LocalWorker::postReadJournalVerifyGpuBuf;
+        }
+        else
+        {
+            funcPreWriteBlockModifier = &LocalWorker::preWriteJournalFillBuf;
+            funcPostReadBlockChecker = &LocalWorker::postReadJournalVerifyBuf;
+        }
+
+        if(useGpuFileApi && !verifyOnGpu)
+        { /* built without GPU-side verification: the journal works on the host bufs, so copy
+             them to and from the GPU bufs. (the sync engine calls both for every I/O, which is
+             one needless copy per I/O, but keeps this fallback simple.) */
+            funcPreWriteGpuMemcpy = &LocalWorker::gpuMemcpyHostToGpu;
+            funcPostReadGpuMemcpy = &LocalWorker::gpuMemcpyGpuToHost;
+        }
     }
 
     mpiIo.initPhase(); // (independent or collective calls behind the mpiio wrappers above)
@@ -1230,8 +1261,11 @@ void LocalWorker::allocGPUIOBuffer()
     // alloc number of GPU IO buffers matching iodepth
     for(size_t i=0; i < progArgs->getIODepth(); i++)
     {
-        char* gpuIOBuf = (char*)GpuTk::malloc<WorkerException>(progArgs->getBlockSize(), gpuID);
+        void* gpuIOBufAlloc = NULL;
+        char* gpuIOBuf = (char*)GpuTk::mallocAligned<WorkerException>(progArgs->getBlockSize(),
+            GPU_IOBUF_ALIGN, gpuID, gpuIOBufAlloc);
 
+        gpuIOBufAllocVec.push_back( (char*)gpuIOBufAlloc);
         gpuIOBufVec.push_back(gpuIOBuf);
 
         if(progArgs->getUseGpuHostBufReg() )
@@ -1252,6 +1286,46 @@ void LocalWorker::allocGPUIOBuffer()
         for(char* gpuIOBuf : gpuIOBufVec)
             GpuFileTk::bufRegister<WorkerException>(gpuIOBuf, progArgs->getBlockSize(), gpuID);
     }
+}
+
+/**
+ * Decide whether data verification runs in GPU memory and prepare it. This is the case if the
+ * I/O goes directly to/from the GPU bufs (GPU-direct file API or GPU-direct S3 transport).
+ * Needs the GPU bufs and the S3 transport to be initialized.
+ */
+void LocalWorker::initGpuVerifier()
+{
+    const bool isS3Mode = (progArgs->getBenchMode() == BenchMode_S3);
+    const bool isGpuDirectIO = isS3Mode ? s3Mode.isGpuDirect() :
+        (progArgs->getUseGpuFileApi() && (progArgs->getBenchMode() == BenchMode_POSIX) );
+
+    verifyOnGpu = GpuVerifier::isBuilt() && isGpuDirectIO && !progArgs->getGPUIDsVec().empty() &&
+        (progArgs->getIntegrityCheckSalt() || progArgs->isJournalingEnabled() );
+
+    if(!verifyOnGpu)
+        return;
+
+    /* the GPU kernels work on 64-bit words. (ProgArgs checks this for the GPU-direct file API,
+       but can't know if the S3 transport is GPU-direct.) */
+    if(isS3Mode)
+    {
+        bool isWordSized = !(progArgs->getFileSize() % GPUVERIFY_WORD_SIZE);
+
+        for(const auto& sizeAndWeight : progArgs->getBlockSizeMix().getSizesAndWeights() )
+            isWordSized = isWordSized && !(sizeAndWeight.first % GPUVERIFY_WORD_SIZE);
+
+        if(!isWordSized)
+            throw WorkerException("Object size and block size for data verification with "
+                "GPU-direct S3 transfers have to be multiples of required size. "
+                "Object size: " + std::to_string(progArgs->getFileSize() ) + "; "
+                "Block size: " + std::to_string(progArgs->getBlockSize() ) + "; "
+                "Required size: " + std::to_string(GPUVERIFY_WORD_SIZE) );
+    }
+
+    journalTilesVec.resize(!progArgs->isJournalingEnabled() ? 0 :
+        progArgs->getBlockSizeMix().getMaxSize() / progArgs->getJournalBlockSize() );
+
+    gpuVerifier.init<WorkerException>(journalTilesVec.size(), gpuID);
 }
 
 /**
@@ -1376,12 +1450,12 @@ void LocalWorker::cleanup()
         }
     }
 
+    gpuVerifier.uninit();
+    verifyOnGpu = false;
+
     // free gpu memory buffers
-    for(char* gpuIOBuf : gpuIOBufVec)
-    {
-        if(gpuIOBuf)
-            GpuTk::free(gpuIOBuf);
-    }
+    for(char* gpuIOBufAlloc : gpuIOBufAllocVec)
+        GpuTk::free(gpuIOBufAlloc);
 
     // unregister host buffers from GPU runtime
     if(progArgs->getUseGpuHostBufReg() && !progArgs->getGPUIDsVec().empty() )
@@ -2582,6 +2656,90 @@ void LocalWorker::postReadJournalVerifyBuf(char* hostIOBuf, char* gpuIOBuf, size
         }
 
         numBytesDone += subBlockCopyLen;
+    }
+}
+
+/**
+ * GPU-direct variant of preWriteIntegrityCheckFillBuf(): fills the pattern in GPU memory, so
+ * the host buffer is not involved.
+ */
+void LocalWorker::preWriteIntegrityCheckFillGpuBuf(char* hostIOBuf, char* gpuIOBuf, size_t bufLen,
+    off_t fileOffset)
+{
+    gpuVerifier.fillOffsets<WorkerException>(gpuIOBuf, bufLen, fileOffset,
+        progArgs->getIntegrityCheckSalt() );
+}
+
+/**
+ * GPU-direct variant of postReadIntegrityCheckVerifyBuf(): checks the pattern in GPU memory.
+ * Only a mismatch gets copied to the host buffer, to find and report its exact offset.
+ *
+ * @throw WorkerException if verification fails.
+ */
+void LocalWorker::postReadIntegrityCheckVerifyGpuBuf(char* hostIOBuf, char* gpuIOBuf,
+    size_t bufLen, off_t fileOffset)
+{
+    IF_UNLIKELY(!gpuVerifier.checkOffsets<WorkerException>(gpuIOBuf, bufLen, fileOffset,
+        progArgs->getIntegrityCheckSalt() ) )
+    {
+        gpuMemcpyGpuToHost(hostIOBuf, gpuIOBuf, bufLen);
+        postReadIntegrityCheckVerifyBuf(hostIOBuf, gpuIOBuf, bufLen, fileOffset);
+    }
+}
+
+/**
+ * Compute the expected tile value of each journal block of the active journal I/O into
+ * journalTilesVec, for the GPU-direct journal fill/verify functions.
+ */
+void LocalWorker::journalCalcTiles(size_t bufLen, off_t fileOffset)
+{
+    const Journal* journal = activeJournalIO->getJournal();
+    const std::vector<uint8_t>& gens = activeJournalIO->getGens();
+    const uint64_t journalBlockSize = journal->getJournalBlockSize();
+    const size_t numBlocks = (bufLen + journalBlockSize - 1) / journalBlockSize;
+
+    for(size_t i = 0; i < numBlocks; i++)
+        journalTilesVec[i] = Journal::computeExpectedTileValue(
+            fileOffset + (i * journalBlockSize), journal->getJournalSeed(), gens[i] );
+}
+
+/**
+ * GPU-direct variant of preWriteJournalFillBuf(): fills the journal's expected content in GPU
+ * memory, so the host buffer is not involved.
+ */
+void LocalWorker::preWriteJournalFillGpuBuf(char* hostIOBuf, char* gpuIOBuf, size_t bufLen,
+    off_t fileOffset)
+{
+    if(!activeJournalIO->isWrite() )
+        return; // this is a read in journal mode, so there is nothing to fill
+
+    journalCalcTiles(bufLen, fileOffset);
+
+    gpuVerifier.fillTiles<WorkerException>(gpuIOBuf, bufLen,
+        activeJournalIO->getJournal()->getJournalBlockSize(), journalTilesVec.data() );
+}
+
+/**
+ * GPU-direct variant of postReadJournalVerifyBuf(): checks the journal's expected content in GPU
+ * memory (blocks of generation 0 are accepted as they are). Only a mismatch gets copied to the
+ * host buffer, to find and report its exact offset.
+ *
+ * @throw WorkerException if verification fails for an initialized block.
+ */
+void LocalWorker::postReadJournalVerifyGpuBuf(char* hostIOBuf, char* gpuIOBuf, size_t bufLen,
+    off_t fileOffset)
+{
+    if(activeJournalIO->isWrite() )
+        return; // nothing to verify after a write
+
+    journalCalcTiles(bufLen, fileOffset);
+
+    IF_UNLIKELY(!gpuVerifier.checkTiles<WorkerException>(gpuIOBuf, bufLen,
+        activeJournalIO->getJournal()->getJournalBlockSize(), journalTilesVec.data(),
+        activeJournalIO->getGens().data() ) )
+    {
+        gpuMemcpyGpuToHost(hostIOBuf, gpuIOBuf, bufLen);
+        postReadJournalVerifyBuf(hostIOBuf, gpuIOBuf, bufLen, fileOffset);
     }
 }
 

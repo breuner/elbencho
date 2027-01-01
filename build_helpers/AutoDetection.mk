@@ -300,6 +300,51 @@ ifneq ($(filter 1,$(CUFILE_SUPPORT) $(HIPFILE_SUPPORT)),)
  CXXFLAGS += -DGPUFILE_SUPPORT
 endif
 
+####### GPU data verification Support #######
+##### (Depends on CUFILE or HIPFILE) #####
+
+# Data verification in GPU memory for the GPU-direct file API, based on kernels that get compiled
+# at runtime (NVRTC or hiprtc). Gets enabled when the development files are found and the GPU
+# runtime can load the compiled code, unless GPUVERIFY_SUPPORT is given explicitly.
+
+CXXFLAGS_GPUVERIFY_SUPPORT  += -DGPUVERIFY_SUPPORT
+ifeq ($(CUFILE_SUPPORT),1)
+ LDFLAGS_GPUVERIFY_SUPPORT  += -lnvrtc
+ GPUVERIFY_SUPPORT_DETECT_ARGS = $(CXXFLAGS_GPUVERIFY_SUPPORT) $(LDFLAGS_GPUVERIFY_SUPPORT) \
+                                 $(CUFILE_SUPPORT_DETECT_ARGS)
+endif
+ifeq ($(HIPFILE_SUPPORT),1)
+ LDFLAGS_GPUVERIFY_SUPPORT  += -lhiprtc
+ GPUVERIFY_SUPPORT_DETECT_ARGS = $(CXXFLAGS_GPUVERIFY_SUPPORT) $(LDFLAGS_GPUVERIFY_SUPPORT) \
+                                 $(HIPFILE_SUPPORT_DETECT_ARGS)
+endif
+
+ifeq ($(filter 1,$(CUFILE_SUPPORT) $(HIPFILE_SUPPORT)),)
+ GPUVERIFY_SUPPORT := 0
+endif
+
+ifeq ($(GPUVERIFY_SUPPORT),)
+ ifdef BUILD_VERBOSE
+  $(info [TEST_GPUVERIFY] $(CXX) -o $(TEST_OBJ_FILE) $(TEST_C_FILE) $(GPUVERIFY_SUPPORT_DETECT_ARGS) )
+ endif
+
+ GPUVERIFY_SUPPORT_DETECTED = $(shell \
+    if $(CXX) -o $(TEST_OBJ_FILE) $(TEST_C_FILE) $(GPUVERIFY_SUPPORT_DETECT_ARGS) \
+      1>/dev/null 2>&1; \
+    then echo 1; \
+    else echo 0; \
+    fi)
+
+ GPUVERIFY_SUPPORT := $(GPUVERIFY_SUPPORT_DETECTED)
+endif
+
+ifeq ($(GPUVERIFY_SUPPORT),1)
+ CXXFLAGS     += $(CXXFLAGS_GPUVERIFY_SUPPORT)
+ LDFLAGS      += $(LDFLAGS_GPUVERIFY_SUPPORT)
+endif
+
+###### End GPU data verification Support #####
+
 ####### io_uring (liburing) Support #######
 
 # The io_uring async I/O engine ("--iouring"). Gets enabled when liburing development files are

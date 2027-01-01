@@ -5,6 +5,7 @@
 #define TOOLKITS_GPU_GPUTK_H_
 
 #include <cstddef>
+#include <cstdint>
 #include <string>
 
 #include "Common.h"
@@ -30,6 +31,11 @@
 #else
     #define GPU_VENDOR_NAME     "none"
 #endif
+
+/* Alignment of the GPU I/O buffers (the GPU memory page size). cuFile batch I/O never completes
+   on a registered buffer that is not aligned to this (seen with cuFile 1.19 and 1.20), which
+   happens when a small allocation precedes the buffer allocation. */
+#define GPU_IOBUF_ALIGN     (64 * 1024)
 
 #define GPU_NOT_BUILT_MSG   "GPU requested, but this executable was built without GPU support " \
                             "(CUDA/HIP)."
@@ -113,6 +119,30 @@ class GpuTk
 #else
             throw EXCEPTION(GPU_NOT_BUILT_MSG);
 #endif
+        }
+
+        /**
+         * Allocate GPU memory with the given alignment. The GPU runtimes have no aligned
+         * allocation, so if a plain allocation is not aligned then this allocates more and
+         * returns the aligned part of it.
+         *
+         * @gpuID only for the error message.
+         * @outAllocBuf the allocation that contains the returned buffer, to be freed via free().
+         * @return the aligned GPU memory buffer.
+         */
+        template <class EXCEPTION>
+        static void* mallocAligned(size_t len, size_t alignment, int gpuID, void*& outAllocBuf)
+        {
+            outAllocBuf = malloc<EXCEPTION>(len, gpuID);
+
+            if(!( (uintptr_t)outAllocBuf % alignment) )
+                return outAllocBuf;
+
+            free(outAllocBuf);
+            outAllocBuf = NULL;
+            outAllocBuf = malloc<EXCEPTION>(len + alignment, gpuID);
+
+            return (char*)outAllocBuf + (alignment - ( (uintptr_t)outAllocBuf % alignment) );
         }
 
         /**

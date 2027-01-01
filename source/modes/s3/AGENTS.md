@@ -22,7 +22,8 @@ or `aws/s3-crt/` headers).
   the server. `S3DefaultTransport` uses the HTTP body of the SDK requests; a plugin replaces the
   class via the `ELB_S3_TRANSPORT_HEADER` define (only one plugin per build), typically derived
   from the default. `S3Mode` owns one instance per worker thread and calls it directly, so there
-  is no runtime dispatch. `isGpuDirect()` tells `LocalWorker` to skip the host/GPU copies.
+  is no runtime dispatch. `isGpuDirect()` tells `LocalWorker` to skip the host/GPU copies and,
+  if `GpuVerifier` is built in, to fill and check `--verify` data in GPU memory.
 - `S3UploadStore`: the state of multipart uploads that several workers share (`--s3mpusharing`
   from multiple clients), to know when to send the completion request and which uploads to abort
   on interruption. Process-wide singleton, reset by `S3Mode::resetSingletons()` from `ProgArgs`.

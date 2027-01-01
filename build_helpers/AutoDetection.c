@@ -20,6 +20,17 @@
     #include <hipfile.h>
 #endif
 
+// (the function pointers are to detect GPU runtimes that are too old to load compiled code)
+#if defined(GPUVERIFY_SUPPORT) && defined(CUDA_SUPPORT)
+    #include <nvrtc.h>
+    void* gpuVerifyProbe[] = { (void*)&nvrtcCompileProgram, (void*)&cudaLibraryLoadData };
+#endif
+
+#if defined(GPUVERIFY_SUPPORT) && defined(HIP_SUPPORT)
+    #include <hip/hiprtc.h>
+    void* gpuVerifyProbe[] = { (void*)&hiprtcCompileProgram, (void*)&hipLibraryLoadData };
+#endif
+
 #ifdef LIBURING_SUPPORT
     #include <liburing.h>
 #endif

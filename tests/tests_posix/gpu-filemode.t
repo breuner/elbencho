@@ -12,12 +12,17 @@
 # confirms which I/O call was used. Skips without a GPU build or a GPU; the two
 # GPU-direct rounds skip without the file API in the build or without direct IO
 # on the test file system.
-# The vendor's management tool lists the GPU (nvidia-smi for CUDA, amd-smi for
-# HIP); ELBENCHO_TEST_GPU_ID names it where that tool is missing. The buffers
-# are small (a few MiB per thread), so that the GPU can be in use by other
-# programs at the same time.
+# With GPU-direct storage access the data never passes host memory, so elbencho
+# also generates and checks the "--verify" pattern in GPU memory (in builds with
+# the "gpuverify" feature, otherwise through a host copy). A verification that
+# never fails is worthless, so the last part modifies a single byte of a file
+# and expects the GPU-direct read to report exactly that offset.
+# The buffers are small (a few MiB per thread), so that the GPU can be in use
+# by other programs at the same time.
 
 source "$(dirname "$(readlink -f "$0")")/../lib/testlib.sh" || exit 1
+source "$ELBENCHO_TEST_LIB/gpu.sh" || exit 1
+source "$ELBENCHO_TEST_LIB/journal.sh" || exit 1 # for corrupt_file_byte
 
 NUM_THREADS=2
 IO_DEPTH=4 # for the asynchronous GPU-direct round
@@ -28,28 +33,16 @@ EXPECTED_FILES=2
 EXPECTED_BYTES=$((EXPECTED_FILES * FILE_SIZE))
 EXPECTED_BLOCKS=$((EXPECTED_BYTES / BLOCK_SIZE))
 
-if has_build_feature cuda; then
-    GPUFILE_FEATURE="cufile/gds"
-    GPUFILE_READ_OP="cuFileRead"
-    GPUFILE_BATCH_READ_OP="cuFileBatchRead"
-    GPU_ID="${ELBENCHO_TEST_GPU_ID:-$(nvidia-smi --query-gpu=index --format=csv,noheader 2>/dev/null | head -n1)}"
-    GPU_TOOL="nvidia-smi"
-elif has_build_feature hip; then
-    GPUFILE_FEATURE="hipfile"
-    GPUFILE_READ_OP="hipFileRead"
-    GPUFILE_BATCH_READ_OP="hipFileBatchRead"
-    GPU_ID="${ELBENCHO_TEST_GPU_ID:-$(amd-smi list --csv 2>/dev/null | awk -F, 'NR == 2 { print $1 }')}"
-    GPU_TOOL="amd-smi"
-else
-    tap_skip_all "elbencho was built without GPU support (CUDA/HIP)"
-fi
+# A single byte in the second block of the first file.
+CORRUPT_OFFSET=$((BLOCK_SIZE + 4097))
 
-if [ -z "$GPU_ID" ]; then
-    tap_skip_all "no GPU found on this host ($GPU_TOOL; set ELBENCHO_TEST_GPU_ID)"
-fi
+# Matches the message of postReadIntegrityCheckVerifyBuf().
+FAILURE_RE='Data verification failed\. Offset: [0-9]+; Expected value: [0-9]+; Actual value: [0-9]+'
+
+require_gpu
 
 test_init
-tap_plan 15
+tap_plan 21
 
 DATA_DIR="$TEST_DIR/data"
 
@@ -116,10 +109,33 @@ if [ -n "$gpudirect_skip" ]; then
     for i in 1 2 3 4 5; do
         tap_skip "gpudirect-async: $gpudirect_skip"
     done
+    for i in 1 2 3 4 5 6; do
+        tap_skip "gpudirect corruption: $gpudirect_skip"
+    done
 else
     gpu_roundtrip gpudirect "$GPUFILE_READ_OP" --gpudirect
 
     ################## Asynchronous GPU-direct storage access ##################
 
     gpu_roundtrip gpudirect-async "$GPUFILE_BATCH_READ_OP" --gpudirect --iodepth $IO_DEPTH
+
+    ################## Corruption is detected in GPU memory ##################
+
+    corrupt_file_byte "$DATA_DIR/file1" $CORRUPT_OFFSET
+
+    for iodepth in 1 $IO_DEPTH; do
+        run_elbencho "corruptread$iodepth" \
+            --gpudirect --gpuids "$GPU_ID" --iodepth $iodepth \
+            -r \
+            -t $NUM_THREADS -s $FILE_SIZE -b $BLOCK_SIZE \
+            --verify 1 \
+            "$BENCH_PATHS" > /dev/null 2>&1
+        assert_nok $? "the corrupted byte is detected with IO depth $iodepth"
+
+        assert_match "$(cat "$ELB_OUT")" "$FAILURE_RE" \
+            "the corruption is reported as a verification failure with IO depth $iodepth"
+        assert_eq "$(grep -oP 'Data verification failed\. Offset: \K[0-9]+' "$ELB_OUT" | head -1)" \
+            "$CORRUPT_OFFSET" \
+            "the failure names exactly the offset of the corrupted byte with IO depth $iodepth"
+    done
 fi

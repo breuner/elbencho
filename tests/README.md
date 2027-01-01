@@ -37,10 +37,16 @@ Tests for optional backends are enabled explicitly (`-s` for S3, `-p` for SPDK,
 built without the feature. The netbench tests are part of the default set, and
 so is `tests_posix/gpu-filemode.t`, which writes and reads files through GPU
 memory (`--gpuids`, then `--gpudirect`, then `--gpudirect` with `--iodepth`)
-with data verification: it skips without a GPU build or a GPU (the first one
-that `nvidia-smi` or `amd-smi` lists, or `ELBENCHO_TEST_GPU_ID`), and its two
-GPU-direct rounds skip without the file API in the build or without direct IO on
-the test file system. `tests_posix/asyncio-iouring.t` covers the io_uring engine
+with data verification and then expects a modified byte to be reported by a
+GPU-direct read: it skips without a GPU build or a GPU (the first one
+that `nvidia-smi` or `amd-smi` lists, or `ELBENCHO_TEST_GPU_ID`), and its
+GPU-direct parts skip without the file API in the build or without direct IO on
+the test file system. `tests_posix/gpu-journal.t` does the same for journaled
+data verification (`--journaldir` with `--gpudirect`, synchronous and with
+`--iodepth`), including a read without a GPU of what was written from GPU
+memory. Both run in builds with and without the `gpuverify` feature, i.e. with
+the verification done in GPU memory or through a host copy.
+`tests_posix/asyncio-iouring.t` covers the io_uring engine
 and skips without liburing in the build or with io_uring disabled by the kernel.
 
 The S3 server used by the S3 tests is [libreFS](https://github.com/libreFS/libreFS),
@@ -207,6 +213,7 @@ Dirs holding test cases are prefixed with `tests_`; everything else holds suppor
 | `lib/spdk.sh` | Starts and provisions a private `nvmf_tgt`, plus target side and SPDK specific result helpers. |
 | `tests_plugin_s3rdma/` | S3-over-RDMA tests via the `s3rdma_*` plugins and the test client against `tools/s3rdma/server`. Enabled via `-r`. See [S3-over-RDMA plugin tests](#s3-over-rdma-plugin-tests). |
 | `lib/plugin_s3rdma.sh` | Builds nothing itself, but starts a private `s3rdma-server` with the RDMA transport under test, configures the cuObject client or the RC shim, runs the test clients and inspects the server's files, log and the NIC's RDMA counters. |
+| `lib/gpu.sh` | Finds the GPU and the names of the GPU-direct file API calls for the vendor of the build (CUDA or HIP), skips without a GPU build or a GPU. |
 | `lib/journal.sh` | Journal dir and sidecar inspection for the `--journaldir` tests, plus target corruption helpers. |
 | `lib/interactive.sh` | Lets the two server helpers above run outside a test, for the scripts in `tools/`. |
 | `tools/` | Ad-hoc servers for interactive use, not test cases. See [Interactive servers](#interactive-servers). |

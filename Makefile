@@ -50,6 +50,7 @@ BUILD_LIBFABRIC    ?= 0
 COREBIND_SUPPORT   ?= 1
 IBVERBS_SUPPORT    ?=
 RDMACM_SUPPORT     ?=
+GPUVERIFY_SUPPORT  ?=
 LIBAIO_SUPPORT     ?= 1
 LIBFABRIC_SUPPORT  ?= 0
 LIBURING_SUPPORT   ?=
@@ -379,6 +380,7 @@ FEATURES_STR     := ALTHTTPSVC_SUPPORT=$(ALTHTTPSVC_SUPPORT) BACKTRACE_SUPPORT=$
 	BUILD_DEBUG=$(BUILD_DEBUG) BUILD_LIBFABRIC=$(BUILD_LIBFABRIC) BUILD_STATIC=$(BUILD_STATIC) \
 	COREBIND_SUPPORT=$(COREBIND_SUPPORT) CUDA_SUPPORT=$(CUDA_SUPPORT) \
 	CUFILE_SUPPORT=$(CUFILE_SUPPORT) CYGWIN_SUPPORT=$(CYGWIN_SUPPORT) HDFS_SUPPORT=$(HDFS_SUPPORT) \
+	GPUVERIFY_SUPPORT=$(GPUVERIFY_SUPPORT) \
 	HIP_SUPPORT=$(HIP_SUPPORT) HIPFILE_SUPPORT=$(HIPFILE_SUPPORT) \
 	IBVERBS_SUPPORT=$(IBVERBS_SUPPORT) LIBAIO_SUPPORT=$(LIBAIO_SUPPORT) \
 	LIBFABRIC_SUPPORT=$(LIBFABRIC_SUPPORT) LIBNUMA_SUPPORT=$(LIBNUMA_SUPPORT) \
@@ -520,6 +522,10 @@ endif
 
 ifeq ($(HIP_SUPPORT),1)
 	$(info [OPT] AMD HIP support enabled$(if $(BUILD_VERBOSE), (HIP_INCLUDE_PATH: $(HIP_INCLUDE_PATH))))
+endif
+
+ifeq ($(GPUVERIFY_SUPPORT),1)
+	$(info [OPT] GPU data verification support enabled)
 endif
 
 ifeq ($(LIBURING_SUPPORT),1)
@@ -734,6 +740,12 @@ help:
 	@echo '                             hipFile API. By default, hipFile support will be'
 	@echo '                             enabled when hipFile development files are found.'
 	@echo '                             (hipfile.h and libhipfile.so)'
+	@echo '   GPUVERIFY_SUPPORT=0|1   - Build with support for data verification directly in'
+	@echo '                             GPU memory (for "--gpudirect"). By default, it gets'
+	@echo '                             enabled when cuFile or hipFile support is enabled and'
+	@echo '                             the runtime compiler development files are found.'
+	@echo '                             (nvrtc.h and libnvrtc.so, or hip/hiprtc.h and'
+	@echo '                             libhiprtc.so)'
 	@echo '   HDFS_SUPPORT=0|1        - Build with support for Hadoop HDFS. HADOOP_HOME'
 	@echo '                             and JAVA_HOME need to be set correctly so that'
 	@echo '                             $$HADDOP_HOME/include/hdfs.h and'

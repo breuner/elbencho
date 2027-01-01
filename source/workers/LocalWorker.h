@@ -21,6 +21,7 @@
 #include "toolkits/gpu/GpuFileBatchEngine.h"
 #include "toolkits/gpu/GpuFileHandleData.h"
 #include "toolkits/gpu/GpuRandGen.h"
+#include "toolkits/gpu/GpuVerifier.h"
 #include "toolkits/Journal.h"
 #include "toolkits/offsetgen/OffsetGenerator.h"
 #include "toolkits/offsetgen/OffsetGenRandomAlignedFullCoverageV2.h"
@@ -98,6 +99,7 @@ class LocalWorker : public Worker
 		BufferVec ioBufVec; // host buffers used for block-sized read/write (count matches iodepth)
 
 		BufferVec gpuIOBufVec; // gpu memory buffers for read/write (count matches iodepth)
+        BufferVec gpuIOBufAllocVec; // the allocations that contain the gpuIOBufVec buffers
 
 		struct
 		{
@@ -230,6 +232,11 @@ class LocalWorker : public Worker
         int gpuID{-1}; // GPU ID for this worker, initialized in allocGPUIOBuffer
         GpuRandGen gpuRandGen; // for preWriteBufRandRefillGpu, initialized in allocGPUIOBuffer
 
+        // data verification in GPU memory for the GPU-direct file API ("--verify"/"--journaldir")
+        GpuVerifier gpuVerifier; // initialized in allocGPUIOBuffer if verifyOnGpu
+        bool verifyOnGpu{false}; // true to fill & check the GPU bufs without a host copy
+        UInt64Vec journalTilesVec; // per journal block of an I/O, for the gpuVerifier
+
 #ifdef HDFS_SUPPORT
 		hdfsFS hdfsFSHandle{NULL}; // currently referenced hdfs instance
 		hdfsFile hdfsFileHandle{NULL}; // currently open file on hdfs
@@ -284,6 +291,7 @@ class LocalWorker : public Worker
 
 		void allocIOBuffer();
 		void allocGPUIOBuffer();
+        void initGpuVerifier();
         void initAsyncIOSlots();
         void resetAsyncIOSlots();
 		void prepareCustomTreePathStores();
@@ -384,12 +392,21 @@ class LocalWorker : public Worker
 			off_t fileOffset);
         void preWriteBufRandRefillGpuSync(char* hostIOBuf, char* gpuIOBuf, size_t bufLen,
             off_t fileOffset);
+        void preWriteIntegrityCheckFillGpuBuf(char* hostIOBuf, char* gpuIOBuf, size_t bufLen,
+            off_t fileOffset);
+        void postReadIntegrityCheckVerifyGpuBuf(char* hostIOBuf, char* gpuIOBuf, size_t bufLen,
+            off_t fileOffset);
 
         static void journalFillTileBlock(char* buf, size_t len, off_t blockAlignedOffset,
             uint64_t journalSeed, uint8_t generation);
         void preWriteJournalFillBuf(char* hostIOBuf, char* gpuIOBuf, size_t bufLen,
             off_t fileOffset);
         void postReadJournalVerifyBuf(char* hostIOBuf, char* gpuIOBuf, size_t bufLen,
+            off_t fileOffset);
+        void journalCalcTiles(size_t bufLen, off_t fileOffset);
+        void preWriteJournalFillGpuBuf(char* hostIOBuf, char* gpuIOBuf, size_t bufLen,
+            off_t fileOffset);
+        void postReadJournalVerifyGpuBuf(char* hostIOBuf, char* gpuIOBuf, size_t bufLen,
             off_t fileOffset);
 
         JournalBlockIO::Intent journalGetIntent(unsigned rwMixReadPercent);
